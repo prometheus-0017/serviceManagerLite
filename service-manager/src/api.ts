@@ -1,0 +1,55 @@
+import axios from 'axios'
+import type { Service, ServiceForm } from './types'
+
+const api = axios.create({
+  baseURL: '/api',
+})
+
+export async function fetchServices(): Promise<Service[]> {
+  const { data } = await api.get<Service[]>('/services')
+  return data
+}
+
+export async function createService(form: ServiceForm): Promise<Service> {
+  const { data } = await api.post<Service>('/services', form)
+  return data
+}
+
+export async function updateService(id: string, form: Partial<ServiceForm>): Promise<Service> {
+  const { data } = await api.put<Service>(`/services/${id}`, form)
+  return data
+}
+
+export async function deleteService(id: string): Promise<void> {
+  await api.delete(`/services/${id}`)
+}
+
+export async function startService(id: string): Promise<Service> {
+  const { data } = await api.post<Service>(`/services/${id}/start`)
+  return data
+}
+
+export async function stopService(id: string): Promise<Service> {
+  const { data } = await api.post<Service>(`/services/${id}/stop`)
+  return data
+}
+
+export async function restartService(id: string): Promise<Service> {
+  const { data } = await api.post<Service>(`/services/${id}/restart`)
+  return data
+}
+
+export async function restartStoppedServices(): Promise<{ restarted: number; services: Service[] }> {
+  const { data } = await api.post('/services/restart-stopped')
+  return data
+}
+
+export async function restartAllServices(): Promise<{ restarted: number; services: Service[] }> {
+  const { data } = await api.post('/services/restart-all')
+  return data
+}
+
+export async function fetchLogs(id: string, lines = 200): Promise<string> {
+  const { data } = await api.get<{ logs: string }>(`/services/${id}/logs`, { params: { lines } })
+  return data.logs
+}

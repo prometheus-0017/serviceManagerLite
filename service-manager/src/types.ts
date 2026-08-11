@@ -1,0 +1,20 @@
+export interface Service {
+  id: string
+  name: string
+  command: string
+  working_dir: string
+  port: number | null
+  username: string
+  status: 'running' | 'stopped' | 'error'
+  pid: number | null
+  log_file: string
+}
+
+export interface ServiceForm {
+  name: string
+  command: string
+  working_dir: string
+  port: number | null
+  username: string
+  password: string
+}
