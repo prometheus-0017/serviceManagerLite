@@ -89,7 +89,6 @@ function statusLabel(status: string): string {
           <th>状态</th>
           <th>端口</th>
           <th>PID</th>
-          <th>用户</th>
           <th>命令</th>
           <th>操作</th>
         </tr>
@@ -104,7 +103,6 @@ function statusLabel(status: string): string {
           </td>
           <td class="port-cell">{{ svc.port || '-' }}</td>
           <td class="pid-cell">{{ svc.pid || '-' }}</td>
-          <td class="user-cell">{{ svc.username || '-' }}</td>
           <td class="cmd-cell" :title="svc.command">{{ svc.command }}</td>
           <td class="actions-cell">
             <button
@@ -191,12 +189,6 @@ tbody tr:hover {
 .port-cell {
   font-family: monospace;
   color: #64748b;
-}
-
-.user-cell {
-  font-family: monospace;
-  color: #475569;
-  font-size: 13px;
 }
 
 .cmd-cell {
