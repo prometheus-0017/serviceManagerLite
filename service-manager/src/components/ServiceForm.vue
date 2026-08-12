@@ -17,6 +17,8 @@ const form = ref<ServiceForm>({
   command: '',
   working_dir: '',
   port: null,
+  username: '',
+  password: '',
 })
 
 watch(() => props.visible, (val) => {
@@ -26,9 +28,11 @@ watch(() => props.visible, (val) => {
       command: props.service.command,
       working_dir: props.service.working_dir,
       port: props.service.port,
+      username: props.service.username || '',
+      password: '',
     }
   } else if (val) {
-    form.value = { name: '', command: '', working_dir: '', port: null }
+    form.value = { name: '', command: '', working_dir: '', port: null, username: '', password: '' }
   }
 })
 
@@ -62,6 +66,14 @@ function handleSubmit() {
           <div class="form-group">
             <label>端口号</label>
             <input v-model.number="form.port" type="number" placeholder="例如: 8000（可选）" />
+          </div>
+          <div class="form-group">
+            <label>运行用户</label>
+            <input v-model="form.username" placeholder="留空表示以当前用户启动" />
+          </div>
+          <div class="form-group">
+            <label>用户密码</label>
+            <input v-model="form.password" type="password" placeholder="指定用户的密码（编辑时留空保持不变）" />
           </div>
           <div class="form-actions">
             <button type="button" class="btn-cancel" @click="emit('close')">取消</button>

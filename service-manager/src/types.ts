@@ -4,7 +4,8 @@ export interface Service {
   command: string
   working_dir: string
   port: number | null
-  status: 'running' | 'stopped' | 'error'
+  username: string
+  status: 'running' | 'stopped' | 'error' | 'external'
   pid: number | null
   log_file: string
 }
@@ -14,4 +15,6 @@ export interface ServiceForm {
   command: string
   working_dir: string
   port: number | null
+  username: string
+  password: string
 }

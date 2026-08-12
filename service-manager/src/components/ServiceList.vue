@@ -75,6 +75,7 @@ function statusLabel(status: string): string {
     running: '运行中',
     stopped: '已停止',
     error: '异常',
+    external: '外部占用',
   }
   return map[status] || status
 }
@@ -89,6 +90,7 @@ function statusLabel(status: string): string {
           <th>状态</th>
           <th>端口</th>
           <th>PID</th>
+          <th>用户</th>
           <th>命令</th>
           <th>操作</th>
         </tr>
@@ -103,6 +105,7 @@ function statusLabel(status: string): string {
           </td>
           <td class="port-cell">{{ svc.port || '-' }}</td>
           <td class="pid-cell">{{ svc.pid || '-' }}</td>
+          <td class="user-cell">{{ svc.username || '-' }}</td>
           <td class="cmd-cell" :title="svc.command">{{ svc.command }}</td>
           <td class="actions-cell">
             <button
@@ -120,7 +123,7 @@ function statusLabel(status: string): string {
             <button
               class="btn btn-restart"
               @click="handleRestart(svc)"
-              :disabled="loading"
+              :disabled="loading || svc.status === 'external'"
             >重启</button>
             <button
               class="btn btn-edit"
@@ -129,6 +132,7 @@ function statusLabel(status: string): string {
             <button
               class="btn btn-log"
               @click="emit('view-log', svc)"
+              :disabled="svc.status === 'external'"
             >日志</button>
             <button
               class="btn btn-delete"
@@ -191,6 +195,12 @@ tbody tr:hover {
   color: #64748b;
 }
 
+.user-cell {
+  font-family: monospace;
+  color: #475569;
+  font-size: 13px;
+}
+
 .cmd-cell {
   max-width: 200px;
   overflow: hidden;
@@ -222,6 +232,11 @@ tbody tr:hover {
 .status-error {
   background: #fee2e2;
   color: #991b1b;
+}
+
+.status-external {
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .actions-cell {
