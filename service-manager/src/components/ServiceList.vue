@@ -87,6 +87,7 @@ function statusLabel(status: string): string {
       <thead>
         <tr>
           <th>名称</th>
+          <th>分类</th>
           <th>状态</th>
           <th>端口</th>
           <th>PID</th>
@@ -98,6 +99,12 @@ function statusLabel(status: string): string {
       <tbody>
         <tr v-for="svc in services" :key="svc.id">
           <td class="name-cell">{{ svc.name }}</td>
+          <td>
+            <span v-if="svc.categories && svc.categories.length" class="cat-list">
+              <span v-for="cat in svc.categories" :key="cat" class="cat-tag">{{ cat }}</span>
+            </span>
+            <span v-else class="cat-empty">-</span>
+          </td>
           <td>
             <span :class="['status-badge', `status-${svc.status}`]">
               {{ statusLabel(svc.status) }}
@@ -209,6 +216,26 @@ tbody tr:hover {
   font-family: monospace;
   font-size: 13px;
   color: #475569;
+}
+
+.cat-list {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.cat-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.cat-empty {
+  color: #94a3b8;
 }
 
 .status-badge {

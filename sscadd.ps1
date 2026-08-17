@@ -1,12 +1,15 @@
 # sscadd.ps1 - Add service record to backend service manager
-# Usage: sscadd <command> [name]
+# Usage: sscadd <command> [name] [category]
 
 param(
     [Parameter(Mandatory=$true, Position=0)]
     [string]$Command,
 
     [Parameter(Position=1)]
-    [string]$Name
+    [string]$Name,
+
+    [Parameter(Position=2)]
+    [string]$Category
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,6 +41,7 @@ $body = @{
     working_dir = $workingDir
 }
 if ($port) { $body['port'] = $port }
+if ($Category) { $body['categories'] = @($Category) }
 
 $jsonBytes = [System.Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Compress))
 
@@ -46,6 +50,7 @@ Write-Host "  Name:    $Name"
 Write-Host "  Command: $Command"
 Write-Host "  WorkDir: $workingDir"
 if ($port) { Write-Host "  Port:    $port" }
+if ($Category) { Write-Host "  Category: $Category" }
 Write-Host ''
 
 try {

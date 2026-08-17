@@ -19,7 +19,10 @@ const form = ref<ServiceForm>({
   port: null,
   username: '',
   password: '',
+  categories: [],
 })
+
+const categoryInput = ref('')
 
 watch(() => props.visible, (val) => {
   if (val && props.service) {
@@ -30,15 +33,23 @@ watch(() => props.visible, (val) => {
       port: props.service.port,
       username: props.service.username || '',
       password: '',
+      categories: [...(props.service.categories || [])],
     }
+    categoryInput.value = (props.service.categories || []).join(', ')
   } else if (val) {
-    form.value = { name: '', command: '', working_dir: '', port: null, username: '', password: '' }
+    form.value = { name: '', command: '', working_dir: '', port: null, username: '', password: '', categories: [] }
+    categoryInput.value = ''
   }
 })
 
 function handleSubmit() {
   if (!form.value.name || !form.value.command) return
-  emit('save', { ...form.value })
+  // 解析分类输入：支持逗号和空格分隔
+  const cats = categoryInput.value
+    .split(/[,\s]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+  emit('save', { ...form.value, categories: cats })
 }
 </script>
 
@@ -74,6 +85,10 @@ function handleSubmit() {
           <div class="form-group">
             <label>用户密码</label>
             <input v-model="form.password" type="password" placeholder="指定用户的密码（编辑时留空保持不变）" />
+          </div>
+          <div class="form-group">
+            <label>分类</label>
+            <input v-model="categoryInput" placeholder="多个分类用逗号分隔，例如: web, backend" />
           </div>
           <div class="form-actions">
             <button type="button" class="btn-cancel" @click="emit('close')">取消</button>

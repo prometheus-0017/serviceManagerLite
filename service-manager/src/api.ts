@@ -5,8 +5,10 @@ const api = axios.create({
   baseURL: '/api',
 })
 
-export async function fetchServices(): Promise<Service[]> {
-  const { data } = await api.get<Service[]>('/services')
+export async function fetchServices(category?: string): Promise<Service[]> {
+  const params: Record<string, string> = {}
+  if (category) params.category = category
+  const { data } = await api.get<Service[]>('/services', { params })
   return data
 }
 
@@ -46,6 +48,16 @@ export async function restartStoppedServices(): Promise<{ restarted: number; ser
 
 export async function restartAllServices(): Promise<{ restarted: number; services: Service[] }> {
   const { data } = await api.post('/services/restart-all')
+  return data
+}
+
+export async function restartBatch(ids: string[]): Promise<{ restarted: number; services: Service[] }> {
+  const { data } = await api.post('/services/restart-batch', { ids })
+  return data
+}
+
+export async function startBatch(ids: string[]): Promise<{ started: number; services: Service[] }> {
+  const { data } = await api.post('/services/start-batch', { ids })
   return data
 }
 

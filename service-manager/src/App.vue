@@ -1,25 +1,50 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import type { Service, ServiceForm as ServiceFormData } from './types'
-import { fetchServices, createService, updateService, restartStoppedServices, restartAllServices } from './api'
+import { fetchServices, createService, updateService, restartBatch, startBatch } from './api'
 import ServiceList from './components/ServiceList.vue'
 import ServiceForm from './components/ServiceForm.vue'
 import ServiceLog from './components/ServiceLog.vue'
 
 const services = ref<Service[]>([])
+const allServices = ref<Service[]>([])
 const formVisible = ref(false)
 const logVisible = ref(false)
 const editingService = ref<Service | null>(null)
 const viewingService = ref<Service | null>(null)
 const bulkLoading = ref(false)
+const selectedCategory = ref<string | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | null = null
+
+const allCategories = computed(() => {
+  const cats = new Set<string>()
+  for (const svc of allServices.value) {
+    for (const c of (svc.categories || [])) {
+      cats.add(c)
+    }
+  }
+  return Array.from(cats).sort()
+})
+
+const filteredServices = computed(() => {
+  if (!selectedCategory.value) return allServices.value
+  return allServices.value.filter(svc =>
+    (svc.categories || []).includes(selectedCategory.value!)
+  )
+})
 
 async function loadServices() {
   try {
-    services.value = await fetchServices()
+    allServices.value = await fetchServices()
+    services.value = filteredServices.value
   } catch (e) {
     console.error('加载服务列表失败:', e)
   }
+}
+
+function selectCategory(cat: string | null) {
+  selectedCategory.value = cat
+  services.value = filteredServices.value
 }
 
 function openCreateForm() {
@@ -54,7 +79,12 @@ async function handleSave(form: ServiceFormData) {
 async function handleRestartStopped() {
   bulkLoading.value = true
   try {
-    await restartStoppedServices()
+    const ids = filteredServices.value
+      .filter(s => s.status !== 'running')
+      .map(s => s.id)
+    if (ids.length > 0) {
+      await startBatch(ids)
+    }
     await loadServices()
   } catch (e) {
     console.error('启动未运行服务失败:', e)
@@ -66,7 +96,10 @@ async function handleRestartStopped() {
 async function handleRestartAll() {
   bulkLoading.value = true
   try {
-    await restartAllServices()
+    const ids = filteredServices.value.map(s => s.id)
+    if (ids.length > 0) {
+      await restartBatch(ids)
+    }
     await loadServices()
   } catch (e) {
     console.error('重启全部服务失败:', e)
@@ -103,6 +136,21 @@ onUnmounted(() => {
         <button class="btn-add" @click="openCreateForm">+ 添加服务</button>
       </div>
     </header>
+
+    <div v-if="allCategories.length > 0" class="category-bar">
+      <span
+        class="category-tag"
+        :class="{ active: selectedCategory === null }"
+        @click="selectCategory(null)"
+      >全部</span>
+      <span
+        v-for="cat in allCategories"
+        :key="cat"
+        class="category-tag"
+        :class="{ active: selectedCategory === cat }"
+        @click="selectCategory(selectedCategory === cat ? null : cat)"
+      >{{ cat }}</span>
+    </div>
 
     <main class="app-main">
       <ServiceList
@@ -220,5 +268,37 @@ onUnmounted(() => {
   max-width: 1200px;
   margin: 24px auto;
   padding: 0 32px;
+}
+
+.category-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 32px;
+  background: white;
+  border-bottom: 1px solid #e2e8f0;
+  flex-wrap: wrap;
+}
+
+.category-tag {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  background: #f1f5f9;
+  color: #475569;
+  transition: all 0.15s;
+  user-select: none;
+}
+
+.category-tag:hover {
+  background: #e2e8f0;
+}
+
+.category-tag.active {
+  background: #3b82f6;
+  color: white;
 }
 </style>
