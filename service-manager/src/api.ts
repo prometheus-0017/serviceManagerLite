@@ -61,6 +61,10 @@ export async function startBatch(ids: string[]): Promise<{ started: number; serv
   return data
 }
 
+export async function openWorkingDir(id: string): Promise<void> {
+  await api.post(`/services/${id}/open-dir`)
+}
+
 export async function fetchLogs(id: string, lines = 200): Promise<string> {
   const { data } = await api.get<{ logs: string }>(`/services/${id}/logs`, { params: { lines } })
   return data.logs

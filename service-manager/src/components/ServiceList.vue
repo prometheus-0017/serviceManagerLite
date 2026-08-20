@@ -7,6 +7,7 @@ import {
   startService,
   stopService,
   restartService,
+  openWorkingDir,
 } from '../api'
 
 const emit = defineEmits<{
@@ -54,6 +55,15 @@ async function handleRestart(svc: Service) {
     console.error(e)
   } finally {
     loading.value = false
+  }
+}
+
+async function handleOpenDir(svc: Service) {
+  try {
+    await openWorkingDir(svc.id)
+  } catch (e: any) {
+    const msg = e?.response?.data?.error || '打开失败'
+    alert(msg)
   }
 }
 
@@ -136,6 +146,11 @@ function statusLabel(status: string): string {
               class="btn btn-edit"
               @click="emit('edit', svc)"
             >编辑</button>
+            <button
+              class="btn btn-dir"
+              @click="handleOpenDir(svc)"
+              :disabled="!svc.working_dir"
+            >目录</button>
             <button
               class="btn btn-log"
               @click="emit('view-log', svc)"
@@ -306,6 +321,11 @@ tbody tr:hover {
 
 .btn-edit {
   background: #3b82f6;
+  color: white;
+}
+
+.btn-dir {
+  background: #06b6d4;
   color: white;
 }
 
