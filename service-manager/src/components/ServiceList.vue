@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, watch } from 'vue'
 import type { Service } from '../types'
 import {
-  fetchServices,
-  deleteService,
+  updateService,
   startService,
   stopService,
   restartService,
   openWorkingDir,
+  deleteService,
 } from '../api'
 
 const emit = defineEmits<{
@@ -15,159 +15,274 @@ const emit = defineEmits<{
   (e: 'view-log', service: Service): void
   (e: 'refresh'): void
 }>()
+const props = defineProps<{ services: Service[] }>()
 
-const props = defineProps<{
-  services: Service[]
-}>()
+const tableData = ref<Record<string, any>[]>([])
+const snapshot = ref<Record<string, any>[]>([])
+const editMode = ref(false)
+const committing = ref(false)
+const actionLoading = ref(false)
 
-const loading = ref(false)
+function deepClone<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj))
+}
 
-async function handleStart(svc: Service) {
-  loading.value = true
+function statusLabel(s: string): string {
+  const map: Record<string, string> = { running: '运行中', stopped: '已停止', error: '异常', external: '外部占用' }
+  return map[s] || s
+}
+
+function statusTagType(s: string): string {
+  const map: Record<string, string> = { running: 'success', stopped: 'info', error: 'danger', external: 'warning' }
+  return map[s] || 'info'
+}
+
+// ---- 数据同步 ----
+
+watch(() => props.services, (val) => {
+  if (!editMode.value) {
+    tableData.value = deepClone(val)
+    snapshot.value = deepClone(val)
+  }
+}, { immediate: true, deep: true })
+
+// ---- 编辑模式 ----
+
+function toggleEditMode() {
+  if (editMode.value) {
+    tableData.value = deepClone(snapshot.value)
+    editMode.value = false
+  } else {
+    editMode.value = true
+  }
+}
+
+function handleReset() {
+  tableData.value = deepClone(snapshot.value)
+}
+
+async function handleCommit() {
+  const changed = getChangedRows()
+  if (changed.length === 0) {
+    alert('没有修改')
+    return
+  }
+  committing.value = true
   try {
-    await startService(svc.id)
+    await Promise.all(changed.map(row => updateService(row.id, row)))
+    snapshot.value = deepClone(tableData.value)
+    editMode.value = false
     emit('refresh')
   } catch (e) {
-    console.error(e)
+    console.error('提交失败:', e)
+    alert('部分服务更新失败')
   } finally {
-    loading.value = false
+    committing.value = false
   }
 }
 
-async function handleStop(svc: Service) {
-  loading.value = true
-  try {
-    await stopService(svc.id)
-    emit('refresh')
-  } catch (e) {
-    console.error(e)
-  } finally {
-    loading.value = false
-  }
+function getChangedRows(): Record<string, any>[] {
+  return tableData.value.filter(row => {
+    const orig = snapshot.value.find(s => s.id === row.id)
+    if (!orig) return true
+    return columnDefs.some(col => {
+      const o = orig[col.prop], c = row[col.prop]
+      if (o == null && c == null) return false
+      return o !== c
+    })
+  })
 }
 
-async function handleRestart(svc: Service) {
-  loading.value = true
-  try {
-    await restartService(svc.id)
-    emit('refresh')
-  } catch (e) {
-    console.error(e)
-  } finally {
-    loading.value = false
-  }
+// ---- 行操作 ----
+
+async function handleStart(svc: any) {
+  actionLoading.value = true
+  try { await startService(svc.id); emit('refresh') } catch (e) { console.error(e) } finally { actionLoading.value = false }
 }
 
-async function handleOpenDir(svc: Service) {
-  try {
-    await openWorkingDir(svc.id)
-  } catch (e: any) {
-    const msg = e?.response?.data?.error || '打开失败'
-    alert(msg)
-  }
+async function handleStop(svc: any) {
+  actionLoading.value = true
+  try { await stopService(svc.id); emit('refresh') } catch (e) { console.error(e) } finally { actionLoading.value = false }
 }
 
-async function handleDelete(svc: Service) {
+async function handleRestart(svc: any) {
+  actionLoading.value = true
+  try { await restartService(svc.id); emit('refresh') } catch (e) { console.error(e) } finally { actionLoading.value = false }
+}
+
+async function handleOpenDir(svc: any) {
+  try { await openWorkingDir(svc.id) } catch (e: any) { alert(e?.response?.data?.error || '打开失败') }
+}
+
+async function handleDelete(svc: any) {
   if (!confirm(`确定删除服务 "${svc.name}" 吗？`)) return
-  loading.value = true
-  try {
-    await deleteService(svc.id)
-    emit('refresh')
-  } catch (e) {
-    console.error(e)
-  } finally {
-    loading.value = false
-  }
+  actionLoading.value = true
+  try { await deleteService(svc.id); emit('refresh') } catch (e) { console.error(e) } finally { actionLoading.value = false }
 }
 
-function statusLabel(status: string): string {
-  const map: Record<string, string> = {
-    running: '运行中',
-    stopped: '已停止',
-    error: '异常',
-    external: '外部占用',
+// ---- 排序 ----
+
+const sortState = ref<{ prop: string; order: 'ascending' | 'descending' | null }>({ prop: '', order: null })
+
+function handleSortChange({ prop, order }: { prop: string; order: 'ascending' | 'descending' | null }) {
+  if (!prop) { sortState.value = { prop: '', order: null }; return }
+  if (sortState.value.prop === prop) {
+    if (sortState.value.order === 'ascending') sortState.value = { prop, order: 'descending' }
+    else if (sortState.value.order === 'descending') sortState.value = { prop: '', order: null }
+    else sortState.value = { prop, order: 'ascending' }
+  } else {
+    sortState.value = { prop, order: 'ascending' }
   }
-  return map[status] || status
+  applySort()
 }
+
+function applySort() {
+  const { prop, order } = sortState.value
+  if (!prop || !order) return
+  const col = columnDefs.find(c => c.prop === prop)
+  const arr = tableData.value
+  arr.sort((a, b) => {
+    let r: number
+    if (col?.sortFn) r = col.sortFn(a[prop], b[prop])
+    else r = defaultCompare(a[prop], b[prop])
+    return order === 'descending' ? -r : r
+  })
+}
+
+function defaultCompare(a: any, b: any): number {
+  if (a == null && b == null) return 0
+  if (a == null) return 1
+  if (b == null) return -1
+  if (typeof a === 'number' && typeof b === 'number') return a - b
+  const na = Number(a), nb = Number(b)
+  if (!isNaN(na) && !isNaN(nb) && String(a) === String(na) && String(b) === String(nb)) return na - nb
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' })
+}
+
+// ---- 变更检测 ----
+
+function isCellChanged(row: Record<string, any>, prop: string): boolean {
+  const orig = snapshot.value.find(s => s.id === row.id)
+  if (!orig) return true
+  const o = orig[prop], c = row[prop]
+  if (o == null && c == null) return false
+  return o !== c
+}
+
+function rowClassName({ row }: { row: Record<string, any> }): string {
+  const orig = snapshot.value.find(s => s.id === row.id)
+  if (!orig) return 'row-added'
+  return columnDefs.some(col => {
+    const o = orig[col.prop], c = row[col.prop]
+    if (o == null && c == null) return false
+    return o !== c
+  }) ? 'row-changed' : ''
+}
+
+// ---- 列定义 ----
+
+interface ColDef {
+  prop: string
+  label: string
+  width?: number | string
+  minWidth?: number | string
+  editable?: boolean
+  editType?: 'input' | 'number'
+  sortable?: boolean
+  formatter?: (v: any, row?: any) => string
+  sortFn?: (a: any, b: any) => number
+}
+
+const columnDefs: ColDef[] = [
+  { prop: 'name', label: '名称', minWidth: 120 },
+  { prop: 'categories', label: '分类', minWidth: 100, editType: 'input', formatter: (v: any) => (v || []).join(', ') || '-' },
+  { prop: 'status', label: '状态', width: 100, editable: false, formatter: (v: any) => statusLabel(v) },
+  { prop: 'port', label: '端口', width: 90, editType: 'number', formatter: (v: any) => v != null ? String(v) : '-' },
+  { prop: 'pid', label: 'PID', width: 80, editable: false, formatter: (v: any) => v != null ? String(v) : '-' },
+  { prop: 'username', label: '用户', width: 100 },
+  { prop: 'command', label: '命令', minWidth: 200 },
+  { prop: 'working_dir', label: '工作目录', minWidth: 160 },
+]
 </script>
 
 <template>
   <div class="service-list">
-    <table v-if="services.length > 0">
-      <thead>
-        <tr>
-          <th>名称</th>
-          <th>分类</th>
-          <th>状态</th>
-          <th>端口</th>
-          <th>PID</th>
-          <th>用户</th>
-          <th>命令</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="svc in services" :key="svc.id">
-          <td class="name-cell">{{ svc.name }}</td>
-          <td>
-            <span v-if="svc.categories && svc.categories.length" class="cat-list">
-              <span v-for="cat in svc.categories" :key="cat" class="cat-tag">{{ cat }}</span>
-            </span>
-            <span v-else class="cat-empty">-</span>
-          </td>
-          <td>
-            <span :class="['status-badge', `status-${svc.status}`]">
-              {{ statusLabel(svc.status) }}
-            </span>
-          </td>
-          <td class="port-cell">{{ svc.port || '-' }}</td>
-          <td class="pid-cell">{{ svc.pid || '-' }}</td>
-          <td class="user-cell">{{ svc.username || '-' }}</td>
-          <td class="cmd-cell" :title="svc.command">{{ svc.command }}</td>
-          <td class="actions-cell">
-            <button
-              v-if="svc.status !== 'running'"
-              class="btn btn-start"
-              @click="handleStart(svc)"
-              :disabled="loading"
-            >启动</button>
-            <button
-              v-if="svc.status === 'running'"
-              class="btn btn-stop"
-              @click="handleStop(svc)"
-              :disabled="loading"
-            >停止</button>
-            <button
-              class="btn btn-restart"
-              @click="handleRestart(svc)"
-              :disabled="loading || svc.status === 'external'"
-            >重启</button>
-            <button
-              class="btn btn-edit"
-              @click="emit('edit', svc)"
-            >编辑</button>
-            <button
-              class="btn btn-dir"
-              @click="handleOpenDir(svc)"
-              :disabled="!svc.working_dir"
-            >目录</button>
-            <button
-              class="btn btn-log"
-              @click="emit('view-log', svc)"
-              :disabled="svc.status === 'external'"
-            >日志</button>
-            <button
-              class="btn btn-delete"
-              @click="handleDelete(svc)"
-              :disabled="loading"
-            >删除</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <div v-else class="empty">
-      暂无服务，点击右上角"添加服务"按钮创建
+    <!-- 编辑工具栏 -->
+    <div class="edit-toolbar">
+      <div class="toolbar-left">
+        <el-switch v-model="editMode" active-text="开启修改" @change="toggleEditMode" />
+      </div>
+      <div v-if="editMode" class="toolbar-right">
+        <el-button @click="handleReset">Reset</el-button>
+        <el-button type="primary" @click="handleCommit" :loading="committing">Commit</el-button>
+      </div>
     </div>
+
+    <!-- 表格 -->
+    <el-table
+      v-if="tableData.length > 0"
+      :data="tableData"
+      row-key="id"
+      border
+      :row-class-name="rowClassName"
+      @sort-change="handleSortChange"
+      style="width: 100%"
+    >
+      <el-table-column
+        v-for="col in columnDefs"
+        :key="col.prop"
+        :prop="col.prop"
+        :label="col.label"
+        :width="col.width"
+        :min-width="col.minWidth"
+        :sortable="col.sortable ? 'custom' : false"
+      >
+        <template #default="{ row }">
+          <!-- 编辑模式：可编辑列显示编辑器 -->
+          <template v-if="editMode && col.editable !== false">
+            <el-input
+              v-if="col.editType === 'number'"
+              type="number"
+              v-model="row[col.prop]"
+              :class="{ 'cell-changed': isCellChanged(row, col.prop) }"
+            />
+            <el-input
+              v-else
+              v-model="row[col.prop]"
+              :class="{ 'cell-changed': isCellChanged(row, col.prop) }"
+            />
+          </template>
+          <!-- 显示模式 / 不可编辑列 -->
+          <template v-if="col.prop === 'status'">
+            <el-tag :type="statusTagType(row[col.prop])" size="small" round>
+              {{ col.formatter ? col.formatter(row[col.prop], row) : (row[col.prop] ?? '-') }}
+            </el-tag>
+          </template>
+          <span
+            v-else
+            class="cell-display"
+            :class="{ 'cell-changed': editMode && isCellChanged(row, col.prop) }"
+          >{{ col.formatter ? col.formatter(row[col.prop], row) : (row[col.prop] ?? '-') }}</span>
+        </template>
+      </el-table-column>
+
+      <!-- 操作列 -->
+      <el-table-column label="操作" width="320" fixed="right">
+        <template #default="{ row }">
+          <div class="action-btns">
+            <el-button v-if="row.status !== 'running'" size="small" type="success" @click="handleStart(row)" :disabled="actionLoading">启动</el-button>
+            <el-button v-if="row.status === 'running'" size="small" type="danger" @click="handleStop(row)" :disabled="actionLoading">停止</el-button>
+            <el-button size="small" type="warning" @click="handleRestart(row)" :disabled="actionLoading || row.status === 'external'">重启</el-button>
+            <el-button size="small" type="primary" @click="emit('edit', row)">编辑</el-button>
+            <el-button size="small" @click="handleOpenDir(row)" :disabled="!row.working_dir">目录</el-button>
+            <el-button size="small" type="info" @click="emit('view-log', row)" :disabled="row.status === 'external'">日志</el-button>
+            <el-button size="small" @click="handleDelete(row)" :disabled="actionLoading">删除</el-button>
+          </div>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div v-else class="empty">暂无服务，点击右上角"添加服务"按钮创建</div>
   </div>
 </template>
 
@@ -176,167 +291,52 @@ function statusLabel(status: string): string {
   width: 100%;
 }
 
-table {
+.edit-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  margin-bottom: 8px;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cell-display {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+.cell-changed {
+  background-color: #fff7ed !important;
+  outline: 1px solid #fb923c;
+}
+
+:deep(.row-changed td) {
+  background-color: #fffdf5 !important;
+}
+
+:deep(.row-added td) {
+  background-color: #f0fdf4 !important;
+}
+
+:deep(.el-input) {
   width: 100%;
-  border-collapse: collapse;
 }
 
-thead th {
-  text-align: left;
-  padding: 10px 12px;
-  border-bottom: 2px solid #e2e8f0;
-  color: #64748b;
-  font-size: 13px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-tbody td {
-  padding: 12px;
-  border-bottom: 1px solid #f1f5f9;
-  vertical-align: middle;
-}
-
-tbody tr:hover {
-  background: #f8fafc;
-}
-
-.name-cell {
-  font-weight: 500;
-  color: #1e293b;
-}
-
-.pid-cell {
-  font-family: monospace;
-  color: #64748b;
-}
-
-.port-cell {
-  font-family: monospace;
-  color: #64748b;
-}
-
-.user-cell {
-  font-family: monospace;
-  color: #475569;
-  font-size: 13px;
-}
-
-.cmd-cell {
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: monospace;
-  font-size: 13px;
-  color: #475569;
-}
-
-.cat-list {
-  display: inline-flex;
-  gap: 4px;
+.action-btns {
+  display: flex;
   flex-wrap: wrap;
-}
-
-.cat-tag {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: 600;
-  background: #ede9fe;
-  color: #6d28d9;
-}
-
-.cat-empty {
-  color: #94a3b8;
-}
-
-.status-badge {
-  display: inline-block;
-  padding: 3px 10px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.status-running {
-  background: #dcfce7;
-  color: #166534;
-}
-
-.status-stopped {
-  background: #f1f5f9;
-  color: #64748b;
-}
-
-.status-error {
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.status-external {
-  background: #fef3c7;
-  color: #92400e;
-}
-
-.actions-cell {
-  white-space: nowrap;
-}
-
-.btn {
-  padding: 4px 10px;
-  border: none;
-  border-radius: 4px;
-  font-size: 12px;
-  cursor: pointer;
-  margin-right: 4px;
-  transition: opacity 0.15s;
-}
-
-.btn:hover {
-  opacity: 0.85;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-start {
-  background: #22c55e;
-  color: white;
-}
-
-.btn-stop {
-  background: #ef4444;
-  color: white;
-}
-
-.btn-restart {
-  background: #f59e0b;
-  color: white;
-}
-
-.btn-edit {
-  background: #3b82f6;
-  color: white;
-}
-
-.btn-dir {
-  background: #06b6d4;
-  color: white;
-}
-
-.btn-log {
-  background: #8b5cf6;
-  color: white;
-}
-
-.btn-delete {
-  background: #e2e8f0;
-  color: #64748b;
+  gap: 4px;
 }
 
 .empty {

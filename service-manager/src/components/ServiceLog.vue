@@ -15,6 +15,7 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
+const copyTip = ref('')
 const terminalRef = ref<HTMLElement | null>(null)
 let term: Terminal | null = null
 let fitAddon: FitAddon | null = null
@@ -131,6 +132,40 @@ function handleResize() {
   }
 }
 
+function getLogText() {
+  if (!term) return ''
+  const buffer = term.buffer.active
+  const lines: string[] = []
+  for (let i = 0; i < buffer.length; i++) {
+    const line = buffer.getLine(i)
+    if (line) {
+      lines.push(line.translateToString(true))
+    }
+  }
+  return lines.join('\n').trim()
+}
+
+async function copyLogs() {
+  const text = getLogText()
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    copyTip.value = '已复制'
+  } catch {
+    // fallback
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    document.body.removeChild(ta)
+    copyTip.value = '已复制'
+  }
+  setTimeout(() => { copyTip.value = '' }, 1500)
+}
+
 function handleClose() {
   cleanup()
   emit('close')
@@ -144,6 +179,8 @@ function handleClose() {
         <div class="modal-header">
           <h3>日志 - {{ service.name }}</h3>
           <div class="header-actions">
+            <span v-if="copyTip" class="copy-tip">{{ copyTip }}</span>
+            <button class="refresh-btn" @click="copyLogs">复制全部</button>
             <button class="refresh-btn" @click="loadLogs">刷新</button>
             <button class="close-btn" @click="handleClose">&times;</button>
           </div>
@@ -208,6 +245,11 @@ function handleClose() {
   color: #64748b;
   font-size: 12px;
   cursor: pointer;
+}
+
+.copy-tip {
+  font-size: 12px;
+  color: #4ade80;
 }
 
 .refresh-btn:hover {

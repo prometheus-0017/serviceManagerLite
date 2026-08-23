@@ -55,7 +55,7 @@ function handleSubmit() {
 
 <template>
   <Teleport to="body">
-    <div v-if="visible" class="modal-overlay" @click.self="emit('close')">
+    <div v-if="visible" class="modal-overlay" @mousedown.self="emit('close')">
       <div class="modal">
         <div class="modal-header">
           <h3>{{ service ? '编辑服务' : '添加服务' }}</h3>
