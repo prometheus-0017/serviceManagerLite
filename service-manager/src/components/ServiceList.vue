@@ -85,11 +85,7 @@ function getChangedRows(): Record<string, any>[] {
   return tableData.value.filter(row => {
     const orig = snapshot.value.find(s => s.id === row.id)
     if (!orig) return true
-    return columnDefs.some(col => {
-      const o = orig[col.prop], c = row[col.prop]
-      if (o == null && c == null) return false
-      return o !== c
-    })
+    return columnDefs.some(col => !isValueEqual(orig[col.prop], row[col.prop]))
   })
 }
 
@@ -169,30 +165,49 @@ function isCellFocused(rowId: any, prop: string): boolean {
 
 function setCellFocus(rowId: any, prop: string) {
   focusedCell.value = { rowId, prop }
+  // 将数组等非字符串值转为字符串，避免 el-input 类型冲突
+  const row = tableData.value.find(r => r.id === rowId)
+  if (row && Array.isArray(row[prop])) {
+    row[prop] = row[prop].join(', ')
+  }
 }
 
 function clearCellFocus() {
+  // 失焦时将字符串还原为数组
+  if (focusedCell.value) {
+    const { rowId, prop } = focusedCell.value
+    const row = tableData.value.find(r => r.id === rowId)
+    if (row && typeof row[prop] === 'string') {
+      row[prop] = row[prop].split(',').map((s: string) => s.trim()).filter(Boolean)
+    }
+  }
   focusedCell.value = null
 }
 
 // ---- 变更检测 ----
 
+function isValueEqual(a: any, b: any): boolean {
+  if (a === b) return true
+  if (a == null && b == null) return true
+  if (a == null || b == null) return false
+  // 跨类型比较：数组 vs 逗号分隔字符串
+  if (Array.isArray(a) && typeof b === 'string') return a.join(', ') === b
+  if (typeof a === 'string' && Array.isArray(b)) return a === b.join(', ')
+  if (typeof a !== typeof b) return false
+  if (typeof a === 'object') return JSON.stringify(a) === JSON.stringify(b)
+  return false
+}
+
 function isCellChanged(row: Record<string, any>, prop: string): boolean {
   const orig = snapshot.value.find(s => s.id === row.id)
   if (!orig) return true
-  const o = orig[prop], c = row[prop]
-  if (o == null && c == null) return false
-  return o !== c
+  return !isValueEqual(orig[prop], row[prop])
 }
 
 function rowClassName({ row }: { row: Record<string, any> }): string {
   const orig = snapshot.value.find(s => s.id === row.id)
   if (!orig) return 'row-added'
-  return columnDefs.some(col => {
-    const o = orig[col.prop], c = row[col.prop]
-    if (o == null && c == null) return false
-    return o !== c
-  }) ? 'row-changed' : ''
+  return columnDefs.some(col => !isValueEqual(orig[col.prop], row[col.prop])) ? 'row-changed' : ''
 }
 
 // ---- 列定义 ----
