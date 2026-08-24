@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, watch, nextTick } from 'vue'
 import type { Service } from '../types'
 import {
   updateService,
@@ -46,16 +46,16 @@ watch(() => props.services, (val) => {
   }
 }, { immediate: true, deep: true })
 
-// ---- 编辑模式 ----
-
-function toggleEditMode() {
-  if (editMode.value) {
-    tableData.value = deepClone(snapshot.value)
-    editMode.value = false
-  } else {
-    editMode.value = true
+// 编辑模式开关：关闭时重置数据
+watch(editMode, (on) => {
+  if (!on) {
+    nextTick(() => {
+      tableData.value = deepClone(snapshot.value)
+    })
   }
-}
+})
+
+// ---- 编辑模式 ----
 
 function handleReset() {
   tableData.value = deepClone(snapshot.value)
@@ -159,6 +159,22 @@ function defaultCompare(a: any, b: any): number {
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' })
 }
 
+// ---- 单元格焦点 ----
+
+const focusedCell = ref<{ rowId: any; prop: string } | null>(null)
+
+function isCellFocused(rowId: any, prop: string): boolean {
+  return focusedCell.value?.rowId === rowId && focusedCell.value?.prop === prop
+}
+
+function setCellFocus(rowId: any, prop: string) {
+  focusedCell.value = { rowId, prop }
+}
+
+function clearCellFocus() {
+  focusedCell.value = null
+}
+
 // ---- 变更检测 ----
 
 function isCellChanged(row: Record<string, any>, prop: string): boolean {
@@ -210,7 +226,7 @@ const columnDefs: ColDef[] = [
     <!-- 编辑工具栏 -->
     <div class="edit-toolbar">
       <div class="toolbar-left">
-        <el-switch v-model="editMode" active-text="开启修改" @change="toggleEditMode" />
+        <el-switch v-model="editMode" active-text="开启修改" />
       </div>
       <div v-if="editMode" class="toolbar-right">
         <el-button @click="handleReset">Reset</el-button>
@@ -238,22 +254,24 @@ const columnDefs: ColDef[] = [
         :sortable="col.sortable ? 'custom' : false"
       >
         <template #default="{ row }">
-          <!-- 编辑模式：可编辑列显示编辑器 -->
-          <template v-if="editMode && col.editable !== false">
+          <!-- 编辑模式 + 可编辑列 + 当前焦点：显示 input -->
+          <template v-if="editMode && col.editable !== false && isCellFocused(row.id, col.prop)">
             <el-input
               v-if="col.editType === 'number'"
               type="number"
               v-model="row[col.prop]"
-              :class="{ 'cell-changed': isCellChanged(row, col.prop) }"
+              @blur="clearCellFocus"
+              autofocus
             />
             <el-input
               v-else
               v-model="row[col.prop]"
-              :class="{ 'cell-changed': isCellChanged(row, col.prop) }"
+              @blur="clearCellFocus"
+              autofocus
             />
           </template>
-          <!-- 显示模式 / 不可编辑列 -->
-          <template v-if="col.prop === 'status'">
+          <!-- 显示模式 / 不可编辑列 / 未获焦的编辑列 -->
+          <template v-else-if="col.prop === 'status'">
             <el-tag :type="statusTagType(row[col.prop])" size="small" round>
               {{ col.formatter ? col.formatter(row[col.prop], row) : (row[col.prop] ?? '-') }}
             </el-tag>
@@ -261,7 +279,11 @@ const columnDefs: ColDef[] = [
           <span
             v-else
             class="cell-display"
-            :class="{ 'cell-changed': editMode && isCellChanged(row, col.prop) }"
+            :class="{
+              'cell-changed': editMode && isCellChanged(row, col.prop),
+              'cell-editable': editMode && col.editable !== false
+            }"
+            @click="editMode && col.editable !== false && setCellFocus(row.id, col.prop)"
           >{{ col.formatter ? col.formatter(row[col.prop], row) : (row[col.prop] ?? '-') }}</span>
         </template>
       </el-table-column>
@@ -297,6 +319,8 @@ const columnDefs: ColDef[] = [
   align-items: center;
   padding: 10px 0;
   margin-bottom: 8px;
+  position: relative;
+  z-index: 10;
 }
 
 .toolbar-left {
@@ -317,8 +341,16 @@ const columnDefs: ColDef[] = [
 }
 
 .cell-changed {
-  background-color: #fff7ed !important;
-  outline: 1px solid #fb923c;
+  background-color: #fff7ed;
+  outline: 1px solid #f77408;
+}
+
+.cell-editable {
+  cursor: pointer;
+}
+
+.cell-editable:hover {
+  background-color: #f1f5f9;
 }
 
 :deep(.row-changed td) {

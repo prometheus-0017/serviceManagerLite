@@ -224,6 +224,8 @@ function startEdit(row: Record<string, any>, prop: string) {
   const col = normalizedColumns.value.find(c => c.prop === prop)
   if (!col || col.editable === false) return
   const key = getRowKeyValue(row)
+  // 已在编辑同一单元格时跳过，避免不必要的重渲染导致闪烁
+  if (editingCell.value && editingCell.value.rowKey === key && editingCell.value.prop === prop) return
   editingCell.value = { rowKey: key, prop }
 }
 
@@ -355,7 +357,7 @@ defineExpose({
       @cell-click="(row: any, column: any, cell: HTMLTableCellElement) => {
         const prop = column.property
         const col = normalizedColumns.find(c => c.prop === prop)
-        if (props.editable && col && col.editable !== false) {
+        if (props.editable && col && col.editable !== false && !isEditing(row, prop)) {
           startEdit(row, prop)
         }
       }"
