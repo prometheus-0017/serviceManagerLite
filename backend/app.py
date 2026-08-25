@@ -1,13 +1,15 @@
 """
 Flask 主应用 - REST API + xuri-rpc-websocket 服务端。
+使用 ExecutorManager 管理进程（pyte 终端缓存 + 轮转日志）。
 """
 import asyncio
 import json
 import os
+import uuid
 import threading
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
-from process_manager import ProcessManager
+from process_manager import ExecutorManager
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
@@ -18,7 +20,22 @@ CORS(app)
 DATA_FILE = os.path.join(os.path.dirname(__file__), "services.json")
 LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
 
-pm = ProcessManager(log_dir=LOG_DIR)
+# 使用新的 ExecutorManager 管理进程
+em = ExecutorManager(log_dir=LOG_DIR)
+
+# 服务配置存储（内存 + JSON 持久化）
+_services: dict = {}
+
+
+# ---------------------------------------------------------------------------
+# 状态映射
+# ---------------------------------------------------------------------------
+
+def _map_status(executor_status: str) -> str:
+    """将 ExecutorManager 的状态映射为前端期望的状态。"""
+    if executor_status in ("running", "pending"):
+        return "running"
+    return "stopped"
 
 
 # ---------------------------------------------------------------------------
@@ -27,35 +44,52 @@ pm = ProcessManager(log_dir=LOG_DIR)
 
 def load_services():
     """从 JSON 文件加载服务配置。"""
+    global _services
     if not os.path.exists(DATA_FILE):
         return
     with open(DATA_FILE, "r", encoding="utf-8") as f:
         data = json.load(f)
     for svc_data in data:
-        svc = pm.create_service(
-            name=svc_data["name"],
-            command=svc_data["command"],
-            working_dir=svc_data.get("working_dir", ""),
-            port=svc_data.get("port"),
-            categories=svc_data.get("categories"),
-        )
-        # 恢复时不自动启动进程，仅恢复配置
+        svc_id = svc_data["id"]
+        _services[svc_id] = {
+            "id": svc_id,
+            "name": svc_data["name"],
+            "command": svc_data["command"],
+            "working_dir": svc_data.get("working_dir", ""),
+            "port": svc_data.get("port"),
+            "categories": svc_data.get("categories", []),
+        }
 
 
 def save_services():
     """将服务配置保存到 JSON 文件。"""
-    data = []
-    for svc_dict in pm.get_all_services():
-        data.append({
-            "id": svc_dict["id"],
-            "name": svc_dict["name"],
-            "command": svc_dict["command"],
-            "working_dir": svc_dict["working_dir"],
-            "port": svc_dict.get("port"),
-            "categories": svc_dict.get("categories", []),
-        })
+    data = list(_services.values())
     with open(DATA_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# 辅助
+# ---------------------------------------------------------------------------
+
+def _service_info(service_id: str):
+    """构建服务信息字典，合并配置与运行时状态。"""
+    cfg = _services.get(service_id)
+    if not cfg:
+        return None
+    executor = em.get_executor(service_id)
+    info = executor.get_info() if executor else {"status": "idle", "pid": None}
+    return {
+        "id": service_id,
+        "name": cfg["name"],
+        "command": cfg["command"],
+        "working_dir": cfg["working_dir"],
+        "port": cfg.get("port"),
+        "status": _map_status(info.get("status", "idle")),
+        "pid": info.get("pid"),
+        "log_file": os.path.join(LOG_DIR, f"{service_id}.log"),
+        "categories": list(cfg.get("categories", [])),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -65,7 +99,7 @@ def save_services():
 @app.route("/api/services", methods=["GET"])
 def list_services():
     category = request.args.get("category")
-    services = pm.get_all_services()
+    services = [_service_info(sid) for sid in _services]
     if category:
         services = [s for s in services if category in s.get("categories", [])]
     return jsonify(services)
@@ -76,76 +110,140 @@ def create_service():
     data = request.get_json()
     if not data or not data.get("name") or not data.get("command"):
         return jsonify({"error": "name 和 command 为必填项"}), 400
-    svc = pm.create_service(
-        name=data["name"],
-        command=data["command"],
-        working_dir=data.get("working_dir", ""),
-        port=data.get("port"),
-        categories=data.get("categories"),
-    )
+    service_id = str(uuid.uuid4())[:8]
+    _services[service_id] = {
+        "id": service_id,
+        "name": data["name"],
+        "command": data["command"],
+        "working_dir": data.get("working_dir", ""),
+        "port": data.get("port"),
+        "categories": data.get("categories", []),
+    }
     save_services()
-    return jsonify(svc), 201
+    return jsonify(_service_info(service_id)), 201
 
 
 @app.route("/api/services/<service_id>", methods=["GET"])
 def get_service(service_id):
-    svc = pm.get_service(service_id)
-    if not svc:
+    info = _service_info(service_id)
+    if not info:
         return jsonify({"error": "服务不存在"}), 404
-    return jsonify(svc.to_dict())
+    return jsonify(info)
 
 
 @app.route("/api/services/<service_id>", methods=["PUT"])
 def update_service(service_id):
-    data = request.get_json()
-    result = pm.update_service(service_id, data)
-    if result is None:
+    cfg = _services.get(service_id)
+    if not cfg:
         return jsonify({"error": "服务不存在"}), 404
+    data = request.get_json()
+    # 如果进程正在运行，先停止（清理旧的 executor 资源）
+    executor = em.get_executor(service_id)
+    if executor and executor.status == "running":
+        em.stop_process(service_id)
+        em.remove_process(service_id)
+    # 更新配置
+    if "name" in data:
+        cfg["name"] = data["name"]
+    if "command" in data:
+        cfg["command"] = data["command"]
+    if "working_dir" in data:
+        cfg["working_dir"] = data["working_dir"]
+    if "port" in data:
+        cfg["port"] = data["port"]
+    if "categories" in data:
+        cfg["categories"] = list(data["categories"])
     save_services()
-    return jsonify(result)
+    return jsonify(_service_info(service_id))
 
 
 @app.route("/api/services/<service_id>", methods=["DELETE"])
 def delete_service(service_id):
-    if not pm.delete_service(service_id):
+    if service_id not in _services:
         return jsonify({"error": "服务不存在"}), 404
+    # 停止并移除进程（完整清理）
+    em.remove_process(service_id)
+    del _services[service_id]
     save_services()
     return jsonify({"ok": True})
 
 
 @app.route("/api/services/<service_id>/start", methods=["POST"])
 def start_service(service_id):
-    result = pm.start_service(service_id)
-    if result is None:
+    cfg = _services.get(service_id)
+    if not cfg:
         return jsonify({"error": "服务不存在"}), 404
-    return jsonify(result)
+    # 如果已有运行中的进程，先清理
+    executor = em.get_executor(service_id)
+    if executor and executor.status in ("running", "pending"):
+        em.stop_process(service_id)
+        em.remove_process(service_id)
+    # 创建并启动新进程
+    em.create_process(
+        process_id=service_id,
+        command=cfg["command"],
+        cwd=cfg["working_dir"] or None,
+    )
+    em.start_process(service_id)
+    return jsonify(_service_info(service_id))
 
 
 @app.route("/api/services/<service_id>/stop", methods=["POST"])
 def stop_service(service_id):
-    result = pm.stop_service(service_id)
-    if result is None:
+    cfg = _services.get(service_id)
+    if not cfg:
         return jsonify({"error": "服务不存在"}), 404
-    return jsonify(result)
+    # 终止进程（保留 executor 以便查看日志）
+    em.stop_process(service_id)
+    return jsonify(_service_info(service_id))
 
 
 @app.route("/api/services/<service_id>/restart", methods=["POST"])
 def restart_service(service_id):
-    result = pm.restart_service(service_id)
-    if result is None:
+    cfg = _services.get(service_id)
+    if not cfg:
         return jsonify({"error": "服务不存在"}), 404
-    return jsonify(result)
+    # 清理旧进程
+    em.remove_process(service_id)
+    # 创建并启动新进程
+    em.create_process(
+        process_id=service_id,
+        command=cfg["command"],
+        cwd=cfg["working_dir"] or None,
+    )
+    em.start_process(service_id)
+    return jsonify(_service_info(service_id))
 
 
 @app.route("/api/services/restart-stopped", methods=["POST"])
 def restart_stopped_services():
-    results = pm.restart_stopped_services()
+    results = []
+    for sid, cfg in _services.items():
+        executor = em.get_executor(sid)
+        if not executor or executor.status not in ("running", "pending"):
+            em.remove_process(sid)
+            em.create_process(
+                process_id=sid,
+                command=cfg["command"],
+                cwd=cfg["working_dir"] or None,
+            )
+            em.start_process(sid)
+            results.append(_service_info(sid))
     return jsonify({"restarted": len(results), "services": results})
 
 
 @app.route("/api/services/restart-all", methods=["POST"])
 def restart_all_services():
-    results = pm.restart_all_services()
+    results = []
+    for sid, cfg in _services.items():
+        em.remove_process(sid)
+        em.create_process(
+            process_id=sid,
+            command=cfg["command"],
+            cwd=cfg["working_dir"] or None,
+        )
+        em.start_process(sid)
+        results.append(_service_info(sid))
     return jsonify({"restarted": len(results), "services": results})
 
 
@@ -153,7 +251,18 @@ def restart_all_services():
 def restart_batch():
     data = request.get_json() or {}
     ids = data.get("ids", [])
-    results = pm.restart_by_ids(ids)
+    results = []
+    for sid in ids:
+        cfg = _services.get(sid)
+        if cfg:
+            em.remove_process(sid)
+            em.create_process(
+                process_id=sid,
+                command=cfg["command"],
+                cwd=cfg["working_dir"] or None,
+            )
+            em.start_process(sid)
+            results.append(_service_info(sid))
     return jsonify({"restarted": len(results), "services": results})
 
 
@@ -161,16 +270,29 @@ def restart_batch():
 def start_batch():
     data = request.get_json() or {}
     ids = data.get("ids", [])
-    results = pm.start_by_ids(ids)
+    results = []
+    for sid in ids:
+        cfg = _services.get(sid)
+        if cfg:
+            executor = em.get_executor(sid)
+            if not executor or executor.status not in ("running", "pending"):
+                em.remove_process(sid)
+                em.create_process(
+                    process_id=sid,
+                    command=cfg["command"],
+                    cwd=cfg["working_dir"] or None,
+                )
+                em.start_process(sid)
+            results.append(_service_info(sid))
     return jsonify({"started": len(results), "services": results})
 
 
 @app.route("/api/services/<service_id>/open-dir", methods=["POST"])
 def open_working_dir(service_id):
-    svc = pm.get_service(service_id)
-    if not svc:
+    cfg = _services.get(service_id)
+    if not cfg:
         return jsonify({"error": "服务不存在"}), 404
-    working_dir = svc.working_dir
+    working_dir = cfg.get("working_dir", "")
     if not working_dir or not os.path.isdir(working_dir):
         return jsonify({"error": "工作目录不存在"}), 400
     os.startfile(working_dir)
@@ -179,11 +301,13 @@ def open_working_dir(service_id):
 
 @app.route("/api/services/<service_id>/logs", methods=["GET"])
 def get_logs(service_id):
-    lines = request.args.get("lines", 200, type=int)
-    logs = pm.get_logs(service_id, lines)
-    if logs is None:
+    if service_id not in _services:
         return jsonify({"error": "服务不存在"}), 404
-    return jsonify({"logs": logs})
+    try:
+        content = em.dump_terminal(service_id)
+    except KeyError:
+        content = ""
+    return jsonify({"logs": content})
 
 
 # ---------------------------------------------------------------------------
@@ -197,9 +321,9 @@ class ServiceRPCObject:
         return "pong"
 
     def report_status(self, service_id, status):
-        svc = pm.get_service(service_id)
-        if svc:
-            svc.status = status
+        cfg = _services.get(service_id)
+        if cfg:
+            cfg["status"] = status
         return {"ok": True}
 
 
