@@ -3,7 +3,6 @@ import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Service } from '../types'
 import { fetchLogs } from '../api'
 import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 
 const props = defineProps<{
@@ -18,18 +17,17 @@ const emit = defineEmits<{
 const copyTip = ref('')
 const terminalRef = ref<HTMLElement | null>(null)
 let term: Terminal | null = null
-let fitAddon: FitAddon | null = null
 let pollTimer: ReturnType<typeof setInterval> | null = null
-let resizeObserver: ResizeObserver | null = null
 
 function initTerminal() {
   if (term) {
     term.dispose()
     term = null
-    fitAddon = null
   }
 
   term = new Terminal({
+    cols: 120,
+    rows: 40,
     theme: {
       background: '#1e293b',
       foreground: '#e2e8f0',
@@ -61,12 +59,8 @@ function initTerminal() {
     convertEol: true,
   })
 
-  fitAddon = new FitAddon()
-  term.loadAddon(fitAddon)
-
   if (terminalRef.value) {
     term.open(terminalRef.value)
-    nextTick(() => fitAddon?.fit())
   }
 }
 
@@ -100,14 +94,9 @@ function cleanup() {
     clearInterval(pollTimer)
     pollTimer = null
   }
-  if (resizeObserver) {
-    resizeObserver.disconnect()
-    resizeObserver = null
-  }
   if (term) {
     term.dispose()
     term = null
-    fitAddon = null
   }
 }
 
@@ -115,20 +104,16 @@ async function loadLogs() {
   if (!props.service || !term) return
   try {
     const logs = await fetchLogs(props.service.id, 500)
-    term.clear()
-    term.write(logs || '暂无日志输出')
+    term.reset()
+    // 确保每行结束回到行首：\n → \r\n，避免阶梯错位
+    const output = (logs || '暂无日志输出').replace(/\r?\n/g, '\r\n')
+    term.write(output)
   } catch (e) {
     console.error(e)
     if (term) {
-      term.clear()
+      term.reset()
       term.write('\x1b[31m获取日志失败\x1b[0m')
     }
-  }
-}
-
-function handleResize() {
-  if (fitAddon && terminalRef.value) {
-    fitAddon.fit()
   }
 }
 

@@ -9,6 +9,7 @@ import time
 import re
 import socket
 import queue
+import codecs
 from collections import deque
 from typing import Optional, Dict, Any, Callable, List
 
@@ -567,9 +568,6 @@ class ProcessExecutor:
                 env=self._env,
                 shell=self._shell,
                 creationflags=creationflags,
-                text=True,
-                encoding=self._encoding,
-                errors=self._errors,
             )
             self._pid = self._process.pid
 
@@ -604,19 +602,36 @@ class ProcessExecutor:
             self._process = None
 
     def _read_stream(self, stream_type: str, stream):
-        """逐块读取流并分发到对应回调。"""
+        """逐字节读取二进制流，用增量解码器解码后分发到对应回调。
+
+        - 二进制模式：避免 universal_newlines 翻译 \r\n，保留原始 \r
+        - read(1)：每次只阻塞等 1 字节，保证实时性
+        - incrementaldecoder：内部缓冲，正确处理跨字节的多字节 UTF-8
+        - 将裸 \\n 补为 \\r\\n，模拟真实终端行为，确保 pyte 正确渲染
+        """
         callback = (
             self._output_callback if stream_type == "output"
             else self._error_callback
         )
+        decoder = codecs.getincrementaldecoder(self._encoding)(
+            errors=self._errors
+        )
+        prev_was_cr = False  # 跟踪前一个字节是否为 \r
         try:
             while True:
-                chunk = stream.read(1)
-                if not chunk:
+                raw = stream.read(1)
+                if not raw:
                     break
-                if callback:
+                text = decoder.decode(raw, False)
+                if text and callback:
                     try:
-                        callback(chunk)
+                        # 裸 \n 补 \r：pyte 需要 \r\n 才能正确换行
+                        if text == "\n" and not prev_was_cr:
+                            callback("\r\n")
+                        else:
+                            callback(text)
+                        prev_was_cr = (raw == b"\r")
+                        print(text, end="")
                     except Exception:
                         pass
         except Exception:
@@ -625,10 +640,19 @@ class ProcessExecutor:
     # ---- 交互 ----
 
     def write(self, data: str):
-        """向进程 stdin 写入数据。"""
+        """向进程 stdin 写入数据。
+
+        将 \\n 翻译为 \\r\\n，模拟真实终端行为。
+        因为 stdin 是二进制 pipe，不会自动做行尾翻译。
+        """
         if self._process and self._process.stdin and self._status == "running":
             try:
-                self._process.stdin.write(data)
+                # 真实终端会将 LF 转为 CRLF，这里模拟该行为
+                # 先统一为 LF，再转为 CRLF，避免 \r\n 变成 \r\r\n
+                data = data.replace("\r\n", "\n").replace("\r", "\n")
+                data = data.replace("\n", "\r\n")
+                raw = data.encode(self._encoding, errors=self._errors)
+                self._process.stdin.write(raw)
                 self._process.stdin.flush()
             except (BrokenPipeError, OSError):
                 pass
@@ -636,18 +660,12 @@ class ProcessExecutor:
     def terminate(self):
         """发送 terminate 信号。"""
         if self._process and self._status == "running":
-            try:
-                self._process.terminate()
-            except Exception:
-                pass
+            self._process.terminate()
 
     def kill(self):
         """强制杀死进程。"""
         if self._process and self._status == "running":
-            try:
-                self._process.kill()
-            except Exception:
-                pass
+            self._process.kill()
 
     def get_info(self) -> Dict[str, Any]:
         """返回进程快照信息。"""
@@ -764,7 +782,37 @@ BRIGHT_BG = {
     'blue': 104, 'magenta': 105, 'cyan': 106, 'white': 107,
 }
 
+def screen_buffer_to_ansi_with_attributes(buffer, width=80, height=24):
+    """
+    将带有属性的屏幕缓冲区转换为完整的 ANSI 序列字符串。
+    """
+    sequences = []
+    # 清屏并重置
+    sequences.append('\033[2J\033[H\033[0m')
 
+    prev_fg, prev_bg, prev_attrs = None, None, None
+
+    for row in range(height):
+        if row in buffer:
+            # 移动光标到该行开始
+            sequences.append(f'\033[{row + 1};1H')
+            line_parts = []
+            for col in range(width):
+                char_obj = buffer[row].get(col)
+                ansi_part, prev_fg, prev_bg, prev_attrs = char_to_ansi_sequences(
+                    char_obj, prev_fg, prev_bg, prev_attrs
+                )
+                line_parts.append(ansi_part)
+            # 合并该行
+            line_str = ''.join(line_parts)
+            # 移除行尾可能的空格（但保留样式重置的影响）
+            # 注意：rstrip() 可能会移除重要的空格，这里为了模拟终端，我们保留或在行尾重置
+            # 通常在行尾重置样式更安全
+            line_str += "\033[0m" # 行尾重置，避免影响下一行
+            sequences.append(line_str)
+        # else: 该行为空，光标位置已由 \033[H 和行移动控制
+
+    return ''.join(sequences)
 def char_to_ansi_sequences(char_obj, previous_fg=None, previous_bg=None, previous_attrs=None):
     """
     将单个 pyte Char 对象转换为带 ANSI 转义序列的字符串。
@@ -888,23 +936,17 @@ class PyteCache:
             # 我们不做额外 scrollback 追踪，直接依赖 pyte 的 history
 
     def get_screen(self) -> str:
-        """获取当前屏幕内容（带 ANSI 转义序列的彩色字符串）。"""
         with self._lock:
-            lines = []
-            prev_fg, prev_bg, prev_attrs = None, None, None
-            for row_idx in range(self._rows):
-                row = self._screen.buffer[row_idx]
-                line_parts = []
-                for col in range(self._cols):
-                    char = row[col]  # StaticDefaultDict 自动返回默认 Char
-                    seq, prev_fg, prev_bg, prev_attrs = char_to_ansi_sequences(
-                        char, prev_fg, prev_bg, prev_attrs
-                    )
-                    line_parts.append(seq)
-                lines.append("".join(line_parts))
-            return "\n".join(lines)
+
+            screen= screen_buffer_to_ansi_with_attributes(self._screen.buffer,self._cols,self._rows)
+            
+            x=self._screen.cursor.x+1
+            y=self._screen.cursor.y+1
+            cursor=f"\033[{y};{x}H"
+            return screen+cursor
 
     def get_scrollback(self) -> str:
+        return '';
         """获取回滚缓冲区内容（带 ANSI 转义序列）。"""
         with self._lock:
             if not hasattr(self._screen, "history"):
@@ -1130,12 +1172,55 @@ class ExecutorManager:
             raise KeyError(f"Process '{process_id}' not found")
         executor.start()
 
-    def stop_process(self, process_id: str):
-        """终止进程并清理资源。"""
+    def stop_process(self, process_id: str, port: Optional[int] = None):
+        """终止进程并清理资源。
+
+        终止策略（参考旧版 ServiceProcess.stop）:
+        1. 若指定 port，先用 netstat + taskkill 杀死占用端口的外部进程
+        2. 向进程发送 terminate 信号，等待最多 5 秒
+        3. 超时未退出则强制 kill，再等 2 秒
+        4. 排空消息队列，停止消息分发，刷新日志
+
+        Args:
+            process_id: 进程唯一标识
+            port:       服务端口号，若提供则先查杀端口占用进程
+        """
         executor = self._executors.get(process_id)
         if not executor:
             raise KeyError(f"Process '{process_id}' not found")
-        executor.terminate()
+
+        # 1. 端口查杀：杀死占用端口的外部进程
+        if port:
+            port_pid = _find_pid_on_port(port)
+            if port_pid:
+                try:
+                    subprocess.run(
+                        ['taskkill', '/F', '/PID', str(port_pid)],
+                        capture_output=True, timeout=5, check=True,
+                    )
+                except subprocess.CalledProcessError as e:
+                    raise RuntimeError(
+                        f"杀死端口 {port} 占用进程 PID={port_pid} 失败: {e}"
+                    )
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError(
+                        f"杀死端口 {port} 占用进程 PID={port_pid} 超时"
+                    )
+                time.sleep(0.3)
+
+        # 2. terminate + 超时 fallback kill
+        if executor.status == "running":
+            executor.terminate()
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if executor.status == "finished":
+                    break
+                time.sleep(0.1)
+            if executor.status != "finished":
+                executor.kill()
+                time.sleep(0.5)
+
+        # 3. 排空消息队列并清理消息/日志资源
         handler = self._handlers.get(process_id)
         if handler:
             handler.drain()
@@ -1236,23 +1321,18 @@ class ExecutorManager:
             result.append(info)
         return result
 
-    def remove_process(self, process_id: str):
-        """移除进程并清理所有关联资源。"""
-        executor = self._executors.get(process_id)
-        if not executor:
-            return
-        if executor.status == "running":
-            executor.terminate()
-            time.sleep(0.3)
-        handler = self._handlers.pop(process_id, None)
-        if handler:
-            handler.drain()
-            handler.stop()
-        rlog = self._rotating_logs.pop(process_id, None)
-        if rlog:
-            rlog.flush()
+    def remove_process(self, process_id: str, port: Optional[int] = None):
+        """停止进程并移除所有关联资源。
+
+        Args:
+            process_id: 进程唯一标识
+            port:       服务端口号，传递给 stop_process
+        """
+        self.stop_process(process_id, port=port)
+        self._handlers.pop(process_id, None)
+        self._rotating_logs.pop(process_id, None)
         self._pyte_caches.pop(process_id, None)
-        del self._executors[process_id]
+        self._executors.pop(process_id, None)
 
     def __del__(self):
         for handler in self._handlers.values():

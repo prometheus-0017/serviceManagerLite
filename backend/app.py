@@ -140,8 +140,8 @@ def update_service(service_id):
     # 如果进程正在运行，先停止（清理旧的 executor 资源）
     executor = em.get_executor(service_id)
     if executor and executor.status == "running":
-        em.stop_process(service_id)
-        em.remove_process(service_id)
+        em.stop_process(service_id, port=cfg.get("port"))
+        em.remove_process(service_id, port=cfg.get("port"))
     # 更新配置
     if "name" in data:
         cfg["name"] = data["name"]
@@ -159,10 +159,11 @@ def update_service(service_id):
 
 @app.route("/api/services/<service_id>", methods=["DELETE"])
 def delete_service(service_id):
-    if service_id not in _services:
+    cfg = _services.get(service_id)
+    if not cfg:
         return jsonify({"error": "服务不存在"}), 404
     # 停止并移除进程（完整清理）
-    em.remove_process(service_id)
+    em.remove_process(service_id, port=cfg.get("port"))
     del _services[service_id]
     save_services()
     return jsonify({"ok": True})
@@ -176,8 +177,8 @@ def start_service(service_id):
     # 如果已有运行中的进程，先清理
     executor = em.get_executor(service_id)
     if executor and executor.status in ("running", "pending"):
-        em.stop_process(service_id)
-        em.remove_process(service_id)
+        em.stop_process(service_id, port=cfg.get("port"))
+        em.remove_process(service_id, port=cfg.get("port"))
     # 创建并启动新进程
     em.create_process(
         process_id=service_id,
@@ -194,7 +195,7 @@ def stop_service(service_id):
     if not cfg:
         return jsonify({"error": "服务不存在"}), 404
     # 终止进程（保留 executor 以便查看日志）
-    em.stop_process(service_id)
+    em.stop_process(service_id, port=cfg.get("port"))
     return jsonify(_service_info(service_id))
 
 
@@ -204,7 +205,7 @@ def restart_service(service_id):
     if not cfg:
         return jsonify({"error": "服务不存在"}), 404
     # 清理旧进程
-    em.remove_process(service_id)
+    em.remove_process(service_id, port=cfg.get("port"))
     # 创建并启动新进程
     em.create_process(
         process_id=service_id,
@@ -221,7 +222,7 @@ def restart_stopped_services():
     for sid, cfg in _services.items():
         executor = em.get_executor(sid)
         if not executor or executor.status not in ("running", "pending"):
-            em.remove_process(sid)
+            em.remove_process(sid, port=cfg.get("port"))
             em.create_process(
                 process_id=sid,
                 command=cfg["command"],
@@ -236,7 +237,7 @@ def restart_stopped_services():
 def restart_all_services():
     results = []
     for sid, cfg in _services.items():
-        em.remove_process(sid)
+        em.remove_process(sid, port=cfg.get("port"))
         em.create_process(
             process_id=sid,
             command=cfg["command"],
@@ -255,7 +256,7 @@ def restart_batch():
     for sid in ids:
         cfg = _services.get(sid)
         if cfg:
-            em.remove_process(sid)
+            em.remove_process(sid, port=cfg.get("port"))
             em.create_process(
                 process_id=sid,
                 command=cfg["command"],
@@ -276,7 +277,7 @@ def start_batch():
         if cfg:
             executor = em.get_executor(sid)
             if not executor or executor.status not in ("running", "pending"):
-                em.remove_process(sid)
+                em.remove_process(sid, port=cfg.get("port"))
                 em.create_process(
                     process_id=sid,
                     command=cfg["command"],
@@ -380,4 +381,4 @@ if __name__ == "__main__":
     ws_thread = threading.Thread(target=run_ws_server, daemon=True)
     ws_thread.start()
 
-    app.run(host="0.0.0.0", port=11021, debug=False)
+    app.run(host="0.0.0.0", port=11022, debug=False)
