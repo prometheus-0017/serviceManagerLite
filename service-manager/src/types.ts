@@ -8,7 +8,7 @@ export interface Service {
   status: 'running' | 'stopped' | 'error' | 'external'
   pid: number | null
   log_file: string
-  categories: string[]
+  categories: string
 }
 
 export interface ServiceForm {
@@ -18,5 +18,5 @@ export interface ServiceForm {
   port: number | null
   username: string
   password: string
-  categories: string[]
+  categories: string
 }

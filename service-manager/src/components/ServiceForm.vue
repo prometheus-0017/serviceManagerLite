@@ -19,7 +19,7 @@ const form = ref<ServiceForm>({
   port: null,
   username: '',
   password: '',
-  categories: [],
+  categories: '',
 })
 
 const categoryInput = ref('')
@@ -33,23 +33,18 @@ watch(() => props.visible, (val) => {
       port: props.service.port,
       username: props.service.username || '',
       password: '',
-      categories: [...(props.service.categories || [])],
+      categories: props.service.categories || '',
     }
-    categoryInput.value = (props.service.categories || []).join(', ')
+    categoryInput.value = props.service.categories || ''
   } else if (val) {
-    form.value = { name: '', command: '', working_dir: '', port: null, username: '', password: '', categories: [] }
+    form.value = { name: '', command: '', working_dir: '', port: null, username: '', password: '', categories: '' }
     categoryInput.value = ''
   }
 })
 
 function handleSubmit() {
   if (!form.value.name || !form.value.command) return
-  // 解析分类输入：支持逗号和空格分隔
-  const cats = categoryInput.value
-    .split(/[,\s]+/)
-    .map(s => s.trim())
-    .filter(Boolean)
-  emit('save', { ...form.value, categories: cats })
+  emit('save', { ...form.value, categories: categoryInput.value })
 }
 </script>
 

@@ -19,18 +19,18 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 const allCategories = computed(() => {
   const cats = new Set<string>()
   for (const svc of allServices.value) {
-    for (const c of (svc.categories || [])) {
-      cats.add(c)
-    }
+    const raw = svc.categories || ''
+    if (raw) raw.split(',').forEach(c => { const t = c.trim(); if (t) cats.add(t) })
   }
   return Array.from(cats).sort()
 })
 
 const filteredServices = computed(() => {
   if (!selectedCategory.value) return allServices.value
-  return allServices.value.filter(svc =>
-    (svc.categories || []).includes(selectedCategory.value!)
-  )
+  return allServices.value.filter(svc => {
+    const cats = (svc.categories || '').split(',').map(c => c.trim()).filter(Boolean)
+    return cats.includes(selectedCategory.value!)
+  })
 })
 
 async function loadServices() {

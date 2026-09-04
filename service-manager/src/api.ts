@@ -5,21 +5,36 @@ const api = axios.create({
   baseURL: '/api',
 })
 
+/** 归一化 categories：兼容旧数据中可能残留的数组格式 */
+function normalizeService(svc: any): any {
+  if (!svc) return svc
+  if (Array.isArray(svc.categories)) {
+    svc.categories = svc.categories.join(', ')
+  } else if (svc.categories == null) {
+    svc.categories = ''
+  }
+  return svc
+}
+
+function normalizeServiceList(list: any[]): any[] {
+  return list.map(normalizeService)
+}
+
 export async function fetchServices(category?: string): Promise<Service[]> {
   const params: Record<string, string> = {}
   if (category) params.category = category
   const { data } = await api.get<Service[]>('/services', { params })
-  return data
+  return normalizeServiceList(data)
 }
 
 export async function createService(form: ServiceForm): Promise<Service> {
   const { data } = await api.post<Service>('/services', form)
-  return data
+  return normalizeService(data)
 }
 
 export async function updateService(id: string, form: Partial<ServiceForm>): Promise<Service> {
   const { data } = await api.put<Service>(`/services/${id}`, form)
-  return data
+  return normalizeService(data)
 }
 
 export async function deleteService(id: string): Promise<void> {
@@ -28,17 +43,17 @@ export async function deleteService(id: string): Promise<void> {
 
 export async function startService(id: string): Promise<Service> {
   const { data } = await api.post<Service>(`/services/${id}/start`)
-  return data
+  return normalizeService(data)
 }
 
 export async function stopService(id: string): Promise<Service> {
   const { data } = await api.post<Service>(`/services/${id}/stop`)
-  return data
+  return normalizeService(data)
 }
 
 export async function restartService(id: string): Promise<Service> {
   const { data } = await api.post<Service>(`/services/${id}/restart`)
-  return data
+  return normalizeService(data)
 }
 
 export async function restartStoppedServices(): Promise<{ restarted: number; services: Service[] }> {

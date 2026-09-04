@@ -165,22 +165,9 @@ function isCellFocused(rowId: any, prop: string): boolean {
 
 function setCellFocus(rowId: any, prop: string) {
   focusedCell.value = { rowId, prop }
-  // 将数组等非字符串值转为字符串，避免 el-input 类型冲突
-  const row = tableData.value.find(r => r.id === rowId)
-  if (row && Array.isArray(row[prop])) {
-    row[prop] = row[prop].join(', ')
-  }
 }
 
 function clearCellFocus() {
-  // 失焦时将字符串还原为数组
-  if (focusedCell.value) {
-    const { rowId, prop } = focusedCell.value
-    const row = tableData.value.find(r => r.id === rowId)
-    if (row && typeof row[prop] === 'string') {
-      row[prop] = row[prop].split(',').map((s: string) => s.trim()).filter(Boolean)
-    }
-  }
   focusedCell.value = null
 }
 
@@ -190,11 +177,6 @@ function isValueEqual(a: any, b: any): boolean {
   if (a === b) return true
   if (a == null && b == null) return true
   if (a == null || b == null) return false
-  // 跨类型比较：数组 vs 逗号分隔字符串
-  if (Array.isArray(a) && typeof b === 'string') return a.join(', ') === b
-  if (typeof a === 'string' && Array.isArray(b)) return a === b.join(', ')
-  if (typeof a !== typeof b) return false
-  if (typeof a === 'object') return JSON.stringify(a) === JSON.stringify(b)
   return false
 }
 
@@ -226,7 +208,7 @@ interface ColDef {
 
 const columnDefs: ColDef[] = [
   { prop: 'name', label: '名称', minWidth: 120 },
-  { prop: 'categories', label: '分类', minWidth: 100, editType: 'input', formatter: (v: any) => (v || []).join(', ') || '-' },
+  { prop: 'categories', label: '分类', minWidth: 100, editType: 'input', formatter: (v: any) => v || '-' },
   { prop: 'status', label: '状态', width: 100, editable: false, formatter: (v: any) => statusLabel(v) },
   { prop: 'port', label: '端口', width: 90, editType: 'number', formatter: (v: any) => v != null ? String(v) : '-' },
   { prop: 'pid', label: 'PID', width: 80, editable: false, formatter: (v: any) => v != null ? String(v) : '-' },

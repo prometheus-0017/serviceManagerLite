@@ -7,18 +7,20 @@ import json
 import os
 import uuid
 import threading
+from pathlib import Path
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from process_manager import ExecutorManager
 
-STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+_BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = _BASE_DIR / "static"
 
 app = Flask(__name__)
 CORS(app)
 
 # 数据持久化文件
-DATA_FILE = os.path.join(os.path.dirname(__file__), "services.json")
-LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
+DATA_FILE = _BASE_DIR / "services.json"
+LOG_DIR = _BASE_DIR / "logs"
 
 # 使用新的 ExecutorManager 管理进程
 em = ExecutorManager(log_dir=LOG_DIR)
@@ -45,19 +47,24 @@ def _map_status(executor_status: str) -> str:
 def load_services():
     """从 JSON 文件加载服务配置。"""
     global _services
-    if not os.path.exists(DATA_FILE):
+    if not DATA_FILE.exists():
         return
     with open(DATA_FILE, "r", encoding="utf-8") as f:
         data = json.load(f)
     for svc_data in data:
         svc_id = svc_data["id"]
+        # 归一化：name 强制为字符串，categories 强制为逗号分隔字符串
+        raw_name = svc_data["name"]
+        name = str(raw_name[0]) if isinstance(raw_name, list) else str(raw_name)
+        raw_cats = svc_data.get("categories", "")
+        cats = ", ".join(str(c) for c in raw_cats) if isinstance(raw_cats, list) else str(raw_cats)
         _services[svc_id] = {
             "id": svc_id,
-            "name": svc_data["name"],
+            "name": name,
             "command": svc_data["command"],
             "working_dir": svc_data.get("working_dir", ""),
             "port": svc_data.get("port"),
-            "categories": svc_data.get("categories", []),
+            "categories": cats,
         }
 
 
@@ -87,7 +94,7 @@ def _service_info(service_id: str):
         "port": cfg.get("port"),
         "status": _map_status(info.get("status", "idle")),
         "pid": info.get("pid"),
-        "log_file": os.path.join(LOG_DIR, f"{service_id}.log"),
+        "log_file": str(LOG_DIR / f"{service_id}.log"),
         "categories": list(cfg.get("categories", [])),
     }
 
@@ -117,7 +124,7 @@ def create_service():
         "command": data["command"],
         "working_dir": data.get("working_dir", ""),
         "port": data.get("port"),
-        "categories": data.get("categories", []),
+        "categories": data.get("categories", ''),
     }
     save_services()
     return jsonify(_service_info(service_id)), 201
@@ -144,7 +151,7 @@ def update_service(service_id):
         em.remove_process(service_id, port=cfg.get("port"))
     # 更新配置
     if "name" in data:
-        cfg["name"] = data["name"]
+        cfg["name"] = str(data["name"]) if not isinstance(data["name"], list) else str(data["name"][0]) if data["name"] else ""
     if "command" in data:
         cfg["command"] = data["command"]
     if "working_dir" in data:
@@ -152,7 +159,8 @@ def update_service(service_id):
     if "port" in data:
         cfg["port"] = data["port"]
     if "categories" in data:
-        cfg["categories"] = list(data["categories"])
+        cat = data["categories"]
+        cfg["categories"] = cat if isinstance(cat, str) else ", ".join(str(c) for c in cat) if isinstance(cat, list) else str(cat)
     save_services()
     return jsonify(_service_info(service_id))
 
@@ -294,7 +302,7 @@ def open_working_dir(service_id):
     if not cfg:
         return jsonify({"error": "服务不存在"}), 404
     working_dir = cfg.get("working_dir", "")
-    if not working_dir or not os.path.isdir(working_dir):
+    if not working_dir or not Path(working_dir).is_dir():
         return jsonify({"error": "工作目录不存在"}), 400
     os.startfile(working_dir)
     return jsonify({"ok": True})
@@ -364,8 +372,8 @@ def serve_index():
 @app.route("/<path:path>")
 def serve_static(path):
     # 优先返回实际文件，否则回退到 index.html（SPA 路由）
-    file_path = os.path.join(STATIC_DIR, path)
-    if os.path.isfile(file_path):
+    file_path = Path(STATIC_DIR) / path
+    if file_path.is_file():
         return send_from_directory(STATIC_DIR, path)
     return send_from_directory(STATIC_DIR, "index.html")
 
@@ -381,4 +389,4 @@ if __name__ == "__main__":
     ws_thread = threading.Thread(target=run_ws_server, daemon=True)
     ws_thread.start()
 
-    app.run(host="0.0.0.0", port=11022, debug=False)
+    app.run(host="0.0.0.0", port=11021, debug=False)
