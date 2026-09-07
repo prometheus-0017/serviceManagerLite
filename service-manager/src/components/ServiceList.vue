@@ -59,6 +59,7 @@ watch(editMode, (on) => {
 
 function handleReset() {
   tableData.value = deepClone(snapshot.value)
+  editMode.value = false
 }
 
 async function handleCommit() {
@@ -222,13 +223,16 @@ const columnDefs: ColDef[] = [
   <div class="service-list">
     <!-- 编辑工具栏 -->
     <div class="edit-toolbar">
-      <div class="toolbar-left">
-        <el-switch v-model="editMode" active-text="开启修改" />
-      </div>
-      <div v-if="editMode" class="toolbar-right">
-        <el-button @click="handleReset">Reset</el-button>
-        <el-button type="primary" @click="handleCommit" :loading="committing">Commit</el-button>
-      </div>
+      <el-button
+        type="primary"
+        size="small"
+        :disabled="editMode"
+        @click="editMode = true"
+      >开启修改</el-button>
+      <template v-if="editMode">
+        <el-button size="small" @click="handleReset">Reset</el-button>
+        <el-button size="small" type="primary" @click="handleCommit" :loading="committing">Commit</el-button>
+      </template>
     </div>
 
     <!-- 表格 -->
@@ -312,23 +316,12 @@ const columnDefs: ColDef[] = [
 
 .edit-toolbar {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 0;
-  margin-bottom: 8px;
-  position: relative;
-  z-index: 10;
-}
-
-.toolbar-left {
-  display: flex;
-  align-items: center;
-}
-
-.toolbar-right {
-  display: flex;
   align-items: center;
   gap: 8px;
+  padding: 4px 0;
+  margin-bottom: 4px;
+  position: relative;
+  z-index: 10;
 }
 
 .cell-display {

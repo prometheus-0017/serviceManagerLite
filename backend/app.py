@@ -30,17 +30,6 @@ _services: dict = {}
 
 
 # ---------------------------------------------------------------------------
-# 状态映射
-# ---------------------------------------------------------------------------
-
-def _map_status(executor_status: str) -> str:
-    """将 ExecutorManager 的状态映射为前端期望的状态。"""
-    if executor_status in ("running", "pending"):
-        return "running"
-    return "stopped"
-
-
-# ---------------------------------------------------------------------------
 # 持久化
 # ---------------------------------------------------------------------------
 
@@ -51,21 +40,7 @@ def load_services():
         return
     with open(DATA_FILE, "r", encoding="utf-8") as f:
         data = json.load(f)
-    for svc_data in data:
-        svc_id = svc_data["id"]
-        # 归一化：name 强制为字符串，categories 强制为逗号分隔字符串
-        raw_name = svc_data["name"]
-        name = str(raw_name[0]) if isinstance(raw_name, list) else str(raw_name)
-        raw_cats = svc_data.get("categories", "")
-        cats = ", ".join(str(c) for c in raw_cats) if isinstance(raw_cats, list) else str(raw_cats)
-        _services[svc_id] = {
-            "id": svc_id,
-            "name": name,
-            "command": svc_data["command"],
-            "working_dir": svc_data.get("working_dir", ""),
-            "port": svc_data.get("port"),
-            "categories": cats,
-        }
+    return data
 
 
 def save_services():
@@ -92,10 +67,10 @@ def _service_info(service_id: str):
         "command": cfg["command"],
         "working_dir": cfg["working_dir"],
         "port": cfg.get("port"),
-        "status": _map_status(info.get("status", "idle")),
+        "status": info.get("status", "stopped"),
         "pid": info.get("pid"),
         "log_file": str(LOG_DIR / f"{service_id}.log"),
-        "categories": list(cfg.get("categories", [])),
+        "categories": cfg.get("categories", ""),
     }
 
 
@@ -108,7 +83,7 @@ def list_services():
     category = request.args.get("category")
     services = [_service_info(sid) for sid in _services]
     if category:
-        services = [s for s in services if category in s.get("categories", [])]
+        services = [s for s in services if category in (s.get("categories") or "").split(",")]
     return jsonify(services)
 
 
@@ -124,7 +99,7 @@ def create_service():
         "command": data["command"],
         "working_dir": data.get("working_dir", ""),
         "port": data.get("port"),
-        "categories": data.get("categories", ''),
+        "categories": data.get("categories", ""),
     }
     save_services()
     return jsonify(_service_info(service_id)), 201
@@ -149,18 +124,10 @@ def update_service(service_id):
     if executor and executor.status == "running":
         em.stop_process(service_id, port=cfg.get("port"))
         em.remove_process(service_id, port=cfg.get("port"))
-    # 更新配置
-    if "name" in data:
-        cfg["name"] = str(data["name"]) if not isinstance(data["name"], list) else str(data["name"][0]) if data["name"] else ""
-    if "command" in data:
-        cfg["command"] = data["command"]
-    if "working_dir" in data:
-        cfg["working_dir"] = data["working_dir"]
-    if "port" in data:
-        cfg["port"] = data["port"]
-    if "categories" in data:
-        cat = data["categories"]
-        cfg["categories"] = cat if isinstance(cat, str) else ", ".join(str(c) for c in cat) if isinstance(cat, list) else str(cat)
+    # 更新配置（只允许已知字段）
+    for key in ("name", "command", "working_dir", "port", "categories"):
+        if key in data:
+            cfg[key] = data[key]
     save_services()
     return jsonify(_service_info(service_id))
 

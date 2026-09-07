@@ -250,7 +250,15 @@ class ServiceProcess:
         return self.start()
 
     def check_status(self) -> str:
-        """检查并更新进程状态。"""
+        """检查并更新进程状态。
+
+        注意：error 状态一旦设置便持久保留，直到用户主动重启，
+        避免被后续的端口/进程检查覆盖掉。
+        """
+        # error 状态保持不变，直到用户主动操作（重启/停止）
+        if self.status == "error":
+            return self.status
+
         if self.port:
             port_status = self._check_port_status()
             if port_status == "external":
