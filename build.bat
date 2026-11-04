@@ -3,12 +3,10 @@ chcp 65001 >nul
 setlocal
 
 set "ROOT=%~dp0"
-set "FRONTEND=%ROOT%service-manager"
+set "FRONTEND=%ROOT%frontend"
 set "BACKEND_STATIC=%ROOT%backend\static"
 
-echo ========================================
 echo   构建前端并部署到后端静态目录
-echo ========================================
 echo.
 
 :: 1. 构建前端
@@ -38,9 +36,6 @@ if errorlevel 1 (
 )
 
 echo.
-echo ========================================
-echo   构建完成! 静态文件已部署到:
-echo   %BACKEND_STATIC%
-echo ========================================
+echo   构建完成! 静态文件已部署到: %BACKEND_STATIC%
 
 cd /d "%ROOT%"
