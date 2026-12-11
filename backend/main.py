@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
-from process_manager import ExecutorManager
+from process_manager import ExecutorManager, _find_pid_on_port
 
 _BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = _BASE_DIR / "static"
@@ -88,15 +88,17 @@ def _service_info(service_id: str):
     if not cfg:
         return None
     executor = em.get_executor(service_id)
-    info = executor.get_info() if executor else {"status": "idle", "pid": None}
+    # ProcessExecutor 只看自己拉起的进程，不检测端口；
+    # 端口被外部进程占用时会误报 idle，这里补充端口维度判断。
+    status, pid = _side_status(executor, [cfg.get("port")])
     return {
         "id": service_id,
         "name": cfg["name"],
         "command": cfg["command"],
         "working_dir": cfg["working_dir"],
         "port": cfg.get("port"),
-        "status": info.get("status", "stopped"),
-        "pid": info.get("pid"),
+        "status": status,
+        "pid": pid,
         "log_file": str(LOG_DIR / f"{service_id}.log"),
         "categories": cfg.get("categories", ""),
     }
@@ -318,6 +320,31 @@ def get_logs(service_id):
 # 项目管理 REST API
 # ---------------------------------------------------------------------------
 
+def _side_status(executor, ports):
+    """组合执行器状态与端口占用情况，得出该侧对外展示的 (status, pid)。
+
+    ProcessExecutor 的状态只反映它自己拉起的进程是否存活，并不检测端口，
+    因此外部命令（如手动 npm run dev / flask）占用端口时会误报为 idle。
+    这里补充端口维度判断：
+    - 本应用拉起且进程存活 (running/pending)：返回执行器状态与 pid
+    - 否则端口正被监听：视为外部占用，返回 ('external', 端口 pid)
+    - 否则：返回执行器状态 (finished) 或 ('idle', None)
+    """
+    if executor is not None and executor.status in ("running", "pending"):
+        return executor.status, executor.pid
+    for p in ports:
+        try:
+            port = int(p)
+        except (TypeError, ValueError):
+            continue
+        pid = _find_pid_on_port(port)
+        if pid:
+            return "external", pid
+    if executor is not None:
+        return executor.status, executor.pid
+    return "idle", None
+
+
 def _project_info(project_id: str):
     """构建项目信息字典，合并配置与运行时状态。"""
     cfg = _projects.get(project_id)
@@ -327,8 +354,14 @@ def _project_info(project_id: str):
     be_id = f"{project_id}_be"
     fe_executor = em.get_executor(fe_id)
     be_executor = em.get_executor(be_id)
-    fe_info = fe_executor.get_info() if fe_executor else {"status": "idle", "pid": None}
-    be_info = be_executor.get_info() if be_executor else {"status": "idle", "pid": None}
+    # 状态需同时参考端口占用：外部命令拉起的服务也应被识别为运行中
+    fe_status, fe_pid = _side_status(fe_executor, [cfg.get("frontend_dev_port")])
+    be_status, be_pid = _side_status(be_executor, [
+        cfg.get("backend_dev_http_port"),
+        cfg.get("backend_dev_ws_port"),
+        cfg.get("backend_release_http_port"),
+        cfg.get("backend_release_ws_port"),
+    ])
     return {
         "id": project_id,
         "name": cfg["name"],
@@ -338,10 +371,10 @@ def _project_info(project_id: str):
         "backend_dev_ws_port": cfg.get("backend_dev_ws_port"),
         "backend_release_http_port": cfg.get("backend_release_http_port"),
         "backend_release_ws_port": cfg.get("backend_release_ws_port"),
-        "frontend_status": fe_info.get("status", "idle"),
-        "frontend_pid": fe_info.get("pid"),
-        "backend_status": be_info.get("status", "idle"),
-        "backend_pid": be_info.get("pid"),
+        "frontend_status": fe_status,
+        "frontend_pid": fe_pid,
+        "backend_status": be_status,
+        "backend_pid": be_pid,
         "frontend_log": str(LOG_DIR / f"{fe_id}.log"),
         "backend_log": str(LOG_DIR / f"{be_id}.log"),
     }

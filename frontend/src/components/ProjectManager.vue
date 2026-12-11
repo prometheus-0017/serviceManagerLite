@@ -21,21 +21,35 @@ const emit = defineEmits<{
 const props = defineProps<{ projects: Project[] }>()
 
 const actionLoading = ref(false)
+const expandedCards = ref<Set<string>>(new Set())
 
-function statusLabel(s: string): string {
-  const map: Record<string, string> = {
-    running: '运行中', stopped: '已停止', error: '异常',
-    idle: '空闲', pending: '启动中', finished: '已退出',
+function toggleCard(projectId: string) {
+  if (expandedCards.value.has(projectId)) {
+    expandedCards.value.delete(projectId)
+  } else {
+    expandedCards.value.add(projectId)
   }
-  return map[s] || s
 }
 
-function statusTagType(s: string): string {
-  const map: Record<string, string> = {
-    running: 'success', stopped: 'info', error: 'danger',
-    idle: 'info', pending: 'warning', finished: 'info',
+function isCardExpanded(projectId: string): boolean {
+  return expandedCards.value.has(projectId)
+}
+
+function getProjectStatus(p: Project): { label: string; type: string } {
+  // running/pending: 本应用拉起；external: 端口被外部进程占用，同样视为在运行
+  const activeStates = ['running', 'pending', 'external']
+  const frontendRunning = activeStates.includes(p.frontend_status)
+  const backendRunning = activeStates.includes(p.backend_status)
+  
+  if (!frontendRunning && !backendRunning) {
+    return { label: '未启动', type: 'info' }
+  } else if (frontendRunning && backendRunning) {
+    return { label: '已启动', type: 'success' }
+  } else if (!frontendRunning && backendRunning) {
+    return { label: '前端掉线', type: 'warning' }
+  } else {
+    return { label: '后端掉线', type: 'warning' }
   }
-  return map[s] || 'info'
 }
 
 async function handleStartFrontend(p: Project) {
@@ -94,80 +108,52 @@ async function handleDelete(p: Project) {
 
     <div v-else class="project-grid">
       <div v-for="p in projects" :key="p.id" class="project-card">
-        <!-- 卡片头部 -->
+        <!-- 卡片头部：名称 + 状态 + 详细信息按钮 -->
         <div class="card-header">
-          <div class="card-title">
-            <h3>{{ p.name }}</h3>
-            <span class="card-path">{{ p.path }}</span>
-          </div>
-          <div class="card-actions">
-            <el-button size="small" @click="handleStartAll(p)" :disabled="actionLoading">全部启动</el-button>
-            <el-button size="small" type="danger" @click="handleStopAll(p)" :disabled="actionLoading">全部停止</el-button>
-          </div>
-        </div>
-
-        <!-- 端口信息 -->
-        <div class="port-info">
-          <span class="port-tag" v-if="p.frontend_dev_port">前端: {{ p.frontend_dev_port }}</span>
-          <span class="port-tag" v-if="p.backend_dev_http_port">后端 HTTP: {{ p.backend_dev_http_port }}</span>
-          <span class="port-tag" v-if="p.backend_dev_ws_port">后端 WS: {{ p.backend_dev_ws_port }}</span>
-        </div>
-
-        <!-- 前端部分 -->
-        <div class="sub-section">
-          <div class="sub-header">
-            <span class="sub-label">Frontend</span>
-            <el-tag :type="statusTagType(p.frontend_status)" size="small" round>
-              {{ statusLabel(p.frontend_status) }}
+          <div class="card-title-section">
+            <h3 class="project-name">{{ p.name }}</h3>
+            <el-tag :type="getProjectStatus(p).type" size="small" round>
+              {{ getProjectStatus(p).label }}
             </el-tag>
-            <span v-if="p.frontend_pid" class="pid-info">PID: {{ p.frontend_pid }}</span>
           </div>
-          <div class="sub-actions">
-            <el-button
-              v-if="p.frontend_status !== 'running'"
-              size="small" type="success"
-              @click="handleStartFrontend(p)" :disabled="actionLoading"
-            >启动</el-button>
-            <el-button
-              v-else
-              size="small" type="danger"
-              @click="handleStopFrontend(p)" :disabled="actionLoading"
-            >停止</el-button>
-            <el-button
-              v-if="p.frontend_dev_port"
-              size="small" type="primary"
-              @click="handleOpenPage(p)"
-            >打开</el-button>
-            <el-button size="small" type="info" @click="emit('view-log', p, 'frontend')">日志</el-button>
+          <el-button size="small" @click="toggleCard(p.id)" type="info" plain>
+            {{ isCardExpanded(p.id) ? '收起信息' : '详细信息' }}
+          </el-button>
+        </div>
+
+        <!-- 展开的详细信息 -->
+        <div v-if="isCardExpanded(p.id)" class="card-details">
+          <!-- 地址和端口信息 -->
+          <div class="detail-section">
+            <div class="detail-row">
+              <span class="detail-label">项目路径:</span>
+              <span class="detail-value path-value">{{ p.path }}</span>
+            </div>
+            <div class="detail-row" v-if="p.frontend_dev_port">
+              <span class="detail-label">前端端口:</span>
+              <span class="detail-value">{{ p.frontend_dev_port }}</span>
+            </div>
+            <div class="detail-row" v-if="p.backend_dev_http_port">
+              <span class="detail-label">后端 HTTP 端口:</span>
+              <span class="detail-value">{{ p.backend_dev_http_port }}</span>
+            </div>
+            <div class="detail-row" v-if="p.backend_dev_ws_port">
+              <span class="detail-label">后端 WS 端口:</span>
+              <span class="detail-value">{{ p.backend_dev_ws_port }}</span>
+            </div>
+          </div>
+
+          <!-- 日志按钮 -->
+          <div class="detail-actions">
+            <el-button size="small" type="info" @click="emit('view-log', p, 'frontend')">前端日志</el-button>
+            <el-button size="small" type="info" @click="emit('view-log', p, 'backend')">后端日志</el-button>
           </div>
         </div>
 
-        <!-- 后端部分 -->
-        <div class="sub-section">
-          <div class="sub-header">
-            <span class="sub-label">Backend</span>
-            <el-tag :type="statusTagType(p.backend_status)" size="small" round>
-              {{ statusLabel(p.backend_status) }}
-            </el-tag>
-            <span v-if="p.backend_pid" class="pid-info">PID: {{ p.backend_pid }}</span>
-          </div>
-          <div class="sub-actions">
-            <el-button
-              v-if="p.backend_status !== 'running'"
-              size="small" type="success"
-              @click="handleStartBackend(p)" :disabled="actionLoading"
-            >启动</el-button>
-            <el-button
-              v-else
-              size="small" type="danger"
-              @click="handleStopBackend(p)" :disabled="actionLoading"
-            >停止</el-button>
-            <el-button size="small" type="info" @click="emit('view-log', p, 'backend')">日志</el-button>
-          </div>
-        </div>
-
-        <!-- 底部操作 -->
+        <!-- 底部操作按钮 -->
         <div class="card-footer">
+          <el-button size="small" type="success" @click="handleStartAll(p)" :disabled="actionLoading">恢复启动</el-button>
+          <el-button size="small" type="danger" @click="handleStopAll(p)" :disabled="actionLoading">停止</el-button>
           <el-button size="small" type="primary" @click="emit('edit', p)">编辑</el-button>
           <el-button size="small" @click="handleOpenDir(p)">目录</el-button>
           <el-button size="small" type="success" @click="handleOpenPage(p)" :disabled="!p.frontend_dev_port">页面</el-button>
@@ -185,14 +171,14 @@ async function handleDelete(p: Project) {
 
 .project-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+  gap: 16px;
 }
 
 .project-card {
   background: white;
-  border-radius: 12px;
-  padding: 20px;
+  border-radius: 10px;
+  padding: 16px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
   border: 1px solid #e2e8f0;
 }
@@ -200,82 +186,73 @@ async function handleDelete(p: Project) {
 .card-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   margin-bottom: 12px;
 }
 
-.card-title h3 {
-  margin: 0 0 4px 0;
-  font-size: 17px;
+.card-title-section {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+}
+
+.project-name {
+  margin: 0;
+  font-size: 16px;
   color: #1e293b;
   font-weight: 600;
 }
 
-.card-path {
-  font-size: 12px;
-  color: #94a3b8;
-  word-break: break-all;
-}
-
-.card-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.port-info {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.port-tag {
-  display: inline-block;
-  padding: 2px 10px;
-  border-radius: 10px;
-  font-size: 12px;
-  font-weight: 500;
-  background: #eff6ff;
-  color: #3b82f6;
-  border: 1px solid #bfdbfe;
-}
-
-.sub-section {
+.card-details {
   background: #f8fafc;
   border-radius: 8px;
-  padding: 12px;
-  margin-bottom: 10px;
+  padding: 14px;
+  margin-bottom: 12px;
+  border: 1px solid #e2e8f0;
 }
 
-.sub-header {
+.detail-section {
+  margin-bottom: 12px;
+}
+
+.detail-row {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
-}
-
-.sub-label {
   font-size: 13px;
-  font-weight: 600;
-  color: #475569;
 }
 
-.pid-info {
+.detail-row:last-child {
+  margin-bottom: 0;
+}
+
+.detail-label {
+  color: #64748b;
+  font-weight: 500;
+  min-width: 110px;
+}
+
+.detail-value {
+  color: #1e293b;
+  word-break: break-all;
+}
+
+.path-value {
   font-size: 12px;
-  color: #94a3b8;
-  margin-left: auto;
+  color: #64748b;
 }
 
-.sub-actions {
+.detail-actions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
 }
 
 .card-footer {
   display: flex;
   gap: 6px;
-  margin-top: 12px;
+  flex-wrap: wrap;
   padding-top: 12px;
   border-top: 1px solid #f1f5f9;
 }
